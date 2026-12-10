@@ -1,0 +1,4 @@
+# Business invariants checked by the simulation verifier.
+invariants: []
+  # - name: payment_not_exceed_order
+  #   expr: "SELECT COUNT(*) = 0 FROM payments p JOIN orders o ON p.order_id = o.id WHERE p.amount > o.total"

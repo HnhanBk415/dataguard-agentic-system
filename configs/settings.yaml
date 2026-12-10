@@ -1,0 +1,7 @@
+llm:
+  model: claude-opus-5-5
+repair:
+  max_iterations: 3
+  z3_timeout_ms: 5000
+policy:
+  z3_timeout_ms: 2000

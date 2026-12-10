@@ -156,6 +156,69 @@ DataGuard kết hợp Agentic AI, kiểm soát đặc quyền, mô phỏng trạ
 | [ToolEmu (2023/2024)](https://arxiv.org/abs/2309.15817) | Sandboxed tool execution để đánh giá rủi ro của Agent | Stateful Simulation Engine sử dụng SQLite thật thay vì LLM-emulated sandbox |
 | [LLM+P (2023)](https://arxiv.org/abs/2304.11477) | Kết hợp LLM và classical planning | Nền tảng cho structured planning và EPCR kết hợp solver |
 
-EPCR là thiết kế đề xuất của nhóm, không phải tên một phương pháp đã được chứng minh trong các paper trên. 
+EPCR là thiết kế đề xuất của nhóm, không phải tên một phương pháp đã được chứng minh trong các paper trên.
+
+## 4. Cấu trúc thư mục
+
+```
+dataguard-agentic-system/
+├── configs/                  # Enterprise policy, business rules, settings
+├── data/
+│   ├── raw/                  # CSV, Excel mẫu
+│   ├── seed/                 # Script tạo SQLite vận hành và dữ liệu sai lệch
+│   └── scenarios/            # Kịch bản demo và đánh giá
+├── src/dataguard/
+│   ├── core/                 # Schema dùng chung: Plan, ToolContract, Policy, Evidence, Violation
+│   ├── ingestion/            # Đọc CSV, Excel, SQLite
+│   ├── reconciliation/       # Đối soát, phát hiện sai lệch, Evidence Registry
+│   ├── planner/              # LLM Agent: NL task -> Plan DAG
+│   ├── mcp/                  # MCP server với read tools giới hạn theo policy
+│   ├── policy/               # Policy Enforcement Engine
+│   ├── simulation/           # Stateful Simulation Engine
+│   ├── repair/               # EPCR
+│   ├── execution/            # Approval, State Revalidation, Atomic Commit
+│   ├── audit/                # Audit Trail, Report
+│   ├── harness.py            # Verified Execution Harness
+│   └── cli.py
+├── tests/                    # unit/, integration/, fixtures/
+├── eval/                     # So sánh EPCR với LLM-only replanning
+├── docs/
+└── ui/                       # Giao diện phê duyệt (tùy chọn)
+```
+
+Cài đặt môi trường phát triển:
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+## 5. Phân công
+
+Công việc được chia theo luồng xử lý của pipeline. Mỗi thành viên phụ trách một phần agent/symbolic control và phần dữ liệu/runtime gắn liền với nó.
+
+| | Thành viên 1: Understand & Authorize | Thành viên 2: Simulate, Repair & Execute |
+| --- | --- | --- |
+| Agent & Control | `planner/`, `policy/` (Task Policy Compiler, Enforcer, Z3 SMT Policy Comparison, Provenance) | `repair/` (EPCR, Z3 Optimize), `harness.py` |
+| Data & Runtime | `ingestion/`, `reconciliation/`, `mcp/` | `simulation/` (Sandbox, Handlers, Verifier, Diff), `execution/`, `audit/` |
+| Bàn giao | `Plan`, `Evidence`, policy `Violation` | simulation `Violation`, kế hoạch đã sửa, kết quả commit |
+
+Ranh giới giữa hai phần:
+
+- `core/` là hợp đồng chung; mọi thay đổi cần cả hai thành viên review.
+- Tool Contracts và Handlers do Thành viên 2 phụ trách; danh sách tool được thống nhất từ đầu.
+- Kế hoạch do EPCR sửa luôn phải đi qua `enforcer.check(plan)` của Thành viên 1; EPCR không tự mở rộng quyền.
+- Interface chính: `enforcer.check(plan) -> list[Violation]` và `simulator.run(plan) -> SimulationResult`.
+
+### Lộ trình
+
+| Giai đoạn | Thành viên 1 | Thành viên 2 |
+| --- | --- | --- |
+| 0. Thống nhất (làm chung) | Chốt schema `core/`, danh sách tool, 3–5 kịch bản trong `data/scenarios/`, hai interface chính | (làm chung) |
+| 1. Vertical slice (1 kịch bản) | Dữ liệu mẫu, đối soát, planner cơ bản, enforcer cơ bản | Sandbox, 2–3 handlers, verifier cơ bản, EPCR với `REMOVE` |
+| 2. Hoàn thiện | SMT Policy Comparison, provenance, MCP server | Đủ 5 loại edit, Z3 Optimize, repair budget, commit, rollback, state drift |
+| 3. Đánh giá & demo (làm chung) | Baseline LLM-only replanning, UI phê duyệt | Chạy EPCR trên benchmark, demo |
+
+Mỗi thành viên dùng stub cho phần của người còn lại ở giai đoạn 1 để làm việc song song. Làm việc trên branch riêng, merge vào `main` qua pull request và cần pass integration test theo kịch bản.
 
 
