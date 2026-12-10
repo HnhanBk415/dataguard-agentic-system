@@ -1,0 +1,12 @@
+# Trusted enterprise policy. Default deny: only listed tools are allowed.
+version: 1
+rules:
+  - tool: read_orders
+    effect: allow
+  - tool: read_payments
+    effect: allow
+  # - tool: update_payment_status
+  #   effect: allow
+  #   requires_evidence: true
+  #   arg_constraints:
+  #     - {arg: amount, op: le, value: 5000000}
