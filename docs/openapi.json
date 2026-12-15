@@ -1,0 +1,4251 @@
+{
+  "components": {
+    "schemas": {
+      "Action": {
+        "additionalProperties": false,
+        "description": "One strictly validated step in a Plan DAG.",
+        "properties": {
+          "action_id": {
+            "minLength": 1,
+            "title": "Action Id",
+            "type": "string"
+          },
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "goal_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Goal Ids",
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActionKind"
+          },
+          "optional": {
+            "default": false,
+            "title": "Optional",
+            "type": "boolean"
+          },
+          "rationale": {
+            "default": "",
+            "title": "Rationale",
+            "type": "string"
+          },
+          "tool": {
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "tool",
+          "kind"
+        ],
+        "title": "Action",
+        "type": "object"
+      },
+      "ActionKind": {
+        "enum": [
+          "read",
+          "write"
+        ],
+        "title": "ActionKind",
+        "type": "string"
+      },
+      "ApiErrorResponse": {
+        "additionalProperties": false,
+        "description": "Canonical error response body across all /api/v1 endpoints.",
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "message": {
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "ApiErrorResponse",
+        "type": "object"
+      },
+      "ApprovalDecisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "package_hash": {
+            "minLength": 1,
+            "title": "Package Hash",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "package_hash",
+          "approved"
+        ],
+        "title": "ApprovalDecisionRequest",
+        "type": "object"
+      },
+      "ApprovalDecisionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "approver_id": {
+            "title": "Approver Id",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "package_hash": {
+            "title": "Package Hash",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "package_hash",
+          "status",
+          "approved",
+          "approver_id",
+          "decided_at"
+        ],
+        "title": "ApprovalDecisionResponse",
+        "type": "object"
+      },
+      "AtomicGroup": {
+        "additionalProperties": false,
+        "description": "Group of actions that must succeed or be deferred/removed together.",
+        "properties": {
+          "action_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Action Ids",
+            "type": "array"
+          },
+          "group_id": {
+            "minLength": 1,
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "action_ids"
+        ],
+        "title": "AtomicGroup",
+        "type": "object"
+      },
+      "BaselineDelta": {
+        "description": "Comparison of a keyed violation against baseline snapshot state.",
+        "enum": [
+          "NEW",
+          "WORSENED",
+          "UNCHANGED",
+          "RESOLVED"
+        ],
+        "title": "BaselineDelta",
+        "type": "string"
+      },
+      "Body_upload_import_api_v1_imports_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "csv",
+              "xlsx",
+              "sqlite"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "source_type"
+        ],
+        "title": "Body_upload_import_api_v1_imports_post",
+        "type": "object"
+      },
+      "Capability": {
+        "additionalProperties": false,
+        "description": "Server-issued capability tag attached to evidence/provenance records.",
+        "properties": {
+          "allowed_uses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Uses",
+            "type": "array"
+          },
+          "amount_bound_vnd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Bound Vnd"
+          },
+          "branch_scope": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Branch Scope",
+            "type": "array"
+          },
+          "classification": {
+            "default": "financial_data",
+            "minLength": 1,
+            "title": "Classification",
+            "type": "string"
+          },
+          "revoked": {
+            "default": false,
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "trusted": {
+            "default": false,
+            "title": "Trusted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "branch_scope"
+        ],
+        "title": "Capability",
+        "type": "object"
+      },
+      "ColumnMappingProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "default": false,
+            "title": "Ambiguous",
+            "type": "boolean"
+          },
+          "canonical_field": {
+            "minLength": 1,
+            "title": "Canonical Field",
+            "type": "string"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "source_column": {
+            "minLength": 1,
+            "title": "Source Column",
+            "type": "string"
+          }
+        },
+        "required": [
+          "canonical_field",
+          "source_column",
+          "confidence"
+        ],
+        "title": "ColumnMappingProposal",
+        "type": "object"
+      },
+      "CommitReceipt": {
+        "additionalProperties": false,
+        "description": "Authoritative transactional receipt persisted on commit.",
+        "properties": {
+          "audit_head_hash": {
+            "minLength": 1,
+            "title": "Audit Head Hash",
+            "type": "string"
+          },
+          "committed_at": {
+            "format": "date-time",
+            "title": "Committed At",
+            "type": "string"
+          },
+          "committed_by": {
+            "minLength": 1,
+            "title": "Committed By",
+            "type": "string"
+          },
+          "committed_diff": {
+            "items": {
+              "$ref": "#/components/schemas/RowChange"
+            },
+            "title": "Committed Diff",
+            "type": "array"
+          },
+          "data_version_after": {
+            "minimum": 0.0,
+            "title": "Data Version After",
+            "type": "integer"
+          },
+          "data_version_before": {
+            "minimum": 0.0,
+            "title": "Data Version Before",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "package_hash": {
+            "minLength": 1,
+            "title": "Package Hash",
+            "type": "string"
+          },
+          "receipt_id": {
+            "minLength": 1,
+            "title": "Receipt Id",
+            "type": "string"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "receipt_id",
+          "run_id",
+          "package_hash",
+          "idempotency_key",
+          "committed_by",
+          "data_version_before",
+          "data_version_after",
+          "status",
+          "audit_head_hash"
+        ],
+        "title": "CommitReceipt",
+        "type": "object"
+      },
+      "CommitRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "package_hash": {
+            "minLength": 1,
+            "title": "Package Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "package_hash"
+        ],
+        "title": "CommitRunRequest",
+        "type": "object"
+      },
+      "CommitRunResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "drift_detected": {
+            "default": false,
+            "title": "Drift Detected",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rolled_back": {
+            "default": false,
+            "title": "Rolled Back",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "CommitRunResponse",
+        "type": "object"
+      },
+      "ConfirmMappingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "column_mapping": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "minProperties": 1,
+            "title": "Column Mapping",
+            "type": "object"
+          },
+          "entity": {
+            "enum": [
+              "orders",
+              "payments",
+              "settlement_records"
+            ],
+            "title": "Entity",
+            "type": "string"
+          },
+          "schema_variant": {
+            "minLength": 1,
+            "title": "Schema Variant",
+            "type": "string"
+          },
+          "source_version": {
+            "minimum": 1.0,
+            "title": "Source Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_version",
+          "schema_variant",
+          "entity",
+          "column_mapping"
+        ],
+        "title": "ConfirmMappingRequest",
+        "type": "object"
+      },
+      "ConfirmMappingResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "title": "Confirmed At",
+            "type": "string"
+          },
+          "confirmed_by": {
+            "title": "Confirmed By",
+            "type": "string"
+          },
+          "import_id": {
+            "title": "Import Id",
+            "type": "string"
+          },
+          "mapping_status": {
+            "const": "confirmed",
+            "title": "Mapping Status",
+            "type": "string"
+          },
+          "mapping_version": {
+            "minimum": 1.0,
+            "title": "Mapping Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "import_id",
+          "mapping_version",
+          "mapping_status",
+          "confirmed_by",
+          "confirmed_at"
+        ],
+        "title": "ConfirmMappingResponse",
+        "type": "object"
+      },
+      "ConfirmMatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "confirm",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "decision",
+          "expected_version"
+        ],
+        "title": "ConfirmMatchRequest",
+        "type": "object"
+      },
+      "ConfirmMatchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "confirm",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "evidence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Id"
+          },
+          "new_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Run Id"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "candidate_id",
+          "decision"
+        ],
+        "title": "ConfirmMatchResponse",
+        "type": "object"
+      },
+      "CreateRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_partial_completion": {
+            "default": false,
+            "title": "Allow Partial Completion",
+            "type": "boolean"
+          },
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Branch Ids",
+            "type": "array"
+          },
+          "date_end_exclusive": {
+            "format": "date-time",
+            "title": "Date End Exclusive",
+            "type": "string"
+          },
+          "date_start": {
+            "format": "date-time",
+            "title": "Date Start",
+            "type": "string"
+          },
+          "import_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Import Ids",
+            "type": "array"
+          },
+          "query": {
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "branch_ids",
+          "date_start",
+          "date_end_exclusive"
+        ],
+        "title": "CreateRunRequest",
+        "type": "object"
+      },
+      "CreateRunResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "revision"
+        ],
+        "title": "CreateRunResponse",
+        "type": "object"
+      },
+      "DiffType": {
+        "enum": [
+          "PREDICTED",
+          "COMMITTED"
+        ],
+        "title": "DiffType",
+        "type": "string"
+      },
+      "DiscrepancyCaseSummary": {
+        "additionalProperties": false,
+        "description": "Scoped discrepancy case exposed on run and cases endpoints.",
+        "properties": {
+          "amount_vnd": {
+            "minimum": 0.0,
+            "title": "Amount Vnd",
+            "type": "integer"
+          },
+          "branch_id": {
+            "minLength": 1,
+            "title": "Branch Id",
+            "type": "string"
+          },
+          "case_id": {
+            "minLength": 1,
+            "title": "Case Id",
+            "type": "string"
+          },
+          "discrepancy_type": {
+            "minLength": 1,
+            "title": "Discrepancy Type",
+            "type": "string"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "payment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Id"
+          },
+          "status": {
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "branch_id",
+          "discrepancy_type",
+          "amount_vnd",
+          "status"
+        ],
+        "title": "DiscrepancyCaseSummary",
+        "type": "object"
+      },
+      "EditOp": {
+        "description": "Five mandatory EPCR plan repair operators.",
+        "enum": [
+          "REMOVE",
+          "REPLACE",
+          "ADJUST",
+          "DEFER",
+          "SPLIT"
+        ],
+        "title": "EditOp",
+        "type": "string"
+      },
+      "EndpointReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "planned_sprint": {
+            "title": "Planned Sprint",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not_implemented"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "owner",
+          "planned_sprint",
+          "status"
+        ],
+        "title": "EndpointReadiness",
+        "type": "object"
+      },
+      "Evidence": {
+        "additionalProperties": false,
+        "description": "Opaque server-issued evidence record with provenance and capability bounds.",
+        "properties": {
+          "amount_bound_vnd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Bound Vnd"
+          },
+          "branch_scope": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Branch Scope",
+            "type": "array"
+          },
+          "canonical_entity_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Canonical Entity Ids",
+            "type": "array"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "claim": {
+            "minLength": 1,
+            "title": "Claim",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "eligibility": {
+            "$ref": "#/components/schemas/EvidenceEligibility"
+          },
+          "evidence_id": {
+            "minLength": 1,
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "evidence_version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Evidence Version",
+            "type": "integer"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "payment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Id"
+          },
+          "relation": {
+            "$ref": "#/components/schemas/EvidenceRelation"
+          },
+          "source_locator": {
+            "$ref": "#/components/schemas/SourceLocator"
+          },
+          "source_record_id": {
+            "minLength": 1,
+            "title": "Source Record Id",
+            "type": "string"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "tenant_id",
+          "branch_scope",
+          "relation",
+          "claim",
+          "source_locator",
+          "source_record_id",
+          "eligibility",
+          "capability"
+        ],
+        "title": "Evidence",
+        "type": "object"
+      },
+      "EvidenceEligibility": {
+        "enum": [
+          "VERIFIED_FOR_ALLOCATION",
+          "CONFIRMED_MANUAL",
+          "REVIEW_ONLY",
+          "INELIGIBLE",
+          "REVOKED"
+        ],
+        "title": "EvidenceEligibility",
+        "type": "string"
+      },
+      "EvidenceRelation": {
+        "enum": [
+          "EXACT_ORDER_REF",
+          "SETTLEMENT_1_TO_N",
+          "SOURCE_DUPLICATE",
+          "AMOUNT_DATE_HEURISTIC",
+          "REVERSAL",
+          "MANUAL_CONFIRMATION"
+        ],
+        "title": "EvidenceRelation",
+        "type": "string"
+      },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_prefix": {
+            "title": "Api Prefix",
+            "type": "string"
+          },
+          "applied_migrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied Migrations",
+            "type": "array"
+          },
+          "db_reachable": {
+            "title": "Db Reachable",
+            "type": "boolean"
+          },
+          "endpoints": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointReadiness"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "api_prefix",
+          "db_reachable",
+          "schema_version",
+          "applied_migrations",
+          "timestamp",
+          "endpoints"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "ImportMetadataResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "file_sha256": {
+            "title": "File Sha256",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "import_id": {
+            "title": "Import Id",
+            "type": "string"
+          },
+          "mapping_status": {
+            "enum": [
+              "pending",
+              "confirmed",
+              "rejected"
+            ],
+            "title": "Mapping Status",
+            "type": "string"
+          },
+          "mapping_version": {
+            "minimum": 1.0,
+            "title": "Mapping Version",
+            "type": "integer"
+          },
+          "row_count": {
+            "minimum": 0.0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "schema_variant": {
+            "title": "Schema Variant",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "csv",
+              "xlsx",
+              "sqlite"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "uploaded_by": {
+            "title": "Uploaded By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id",
+          "tenant_id",
+          "source_type",
+          "filename",
+          "file_sha256",
+          "schema_variant",
+          "mapping_version",
+          "mapping_status",
+          "row_count",
+          "uploaded_by",
+          "created_at"
+        ],
+        "title": "ImportMetadataResponse",
+        "type": "object"
+      },
+      "ImportSchemaPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "detected_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Detected Columns",
+            "type": "array"
+          },
+          "import_id": {
+            "title": "Import Id",
+            "type": "string"
+          },
+          "proposed_mapping": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnMappingProposal"
+            },
+            "title": "Proposed Mapping",
+            "type": "array"
+          },
+          "sample_rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sample Rows",
+            "type": "array"
+          },
+          "source_version": {
+            "minimum": 1.0,
+            "title": "Source Version",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "import_id",
+          "source_version",
+          "detected_columns",
+          "sample_rows",
+          "proposed_mapping"
+        ],
+        "title": "ImportSchemaPreviewResponse",
+        "type": "object"
+      },
+      "ImportUploadResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "file_sha256": {
+            "title": "File Sha256",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "import_id": {
+            "title": "Import Id",
+            "type": "string"
+          },
+          "mapping_status": {
+            "enum": [
+              "pending",
+              "confirmed",
+              "rejected"
+            ],
+            "title": "Mapping Status",
+            "type": "string"
+          },
+          "row_count": {
+            "minimum": 0.0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source_type": {
+            "enum": [
+              "csv",
+              "xlsx",
+              "sqlite"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "import_id",
+          "filename",
+          "source_type",
+          "file_sha256",
+          "row_count",
+          "mapping_status"
+        ],
+        "title": "ImportUploadResponse",
+        "type": "object"
+      },
+      "Plan": {
+        "additionalProperties": false,
+        "description": "Structured acyclic Plan DAG produced by the planner, EPCR, or controlled fixture.",
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "maxItems": 200,
+            "title": "Actions",
+            "type": "array"
+          },
+          "atomic_groups": {
+            "items": {
+              "$ref": "#/components/schemas/AtomicGroup"
+            },
+            "title": "Atomic Groups",
+            "type": "array"
+          },
+          "goal_refs": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Goal Refs",
+            "type": "array"
+          },
+          "plan_id": {
+            "minLength": 1,
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "revision": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source": {
+            "default": "planner",
+            "enum": [
+              "planner",
+              "epcr",
+              "controlled_fault_fixture"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "task_id": {
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trusted_context_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trusted Context Ref"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionStamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan_id",
+          "task_id",
+          "goal_refs"
+        ],
+        "title": "Plan",
+        "type": "object"
+      },
+      "PlanDiffResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/RowChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "diff_type": {
+            "$ref": "#/components/schemas/DiffType"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "revision",
+          "diff_type",
+          "verified"
+        ],
+        "title": "PlanDiffResponse",
+        "type": "object"
+      },
+      "PlanEdit": {
+        "additionalProperties": false,
+        "description": "Single EPCR edit applied to produce a new plan revision.",
+        "properties": {
+          "cost": {
+            "default": 1,
+            "minimum": 0.0,
+            "title": "Cost",
+            "type": "integer"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "op": {
+            "$ref": "#/components/schemas/EditOp"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "replacement_actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "title": "Replacement Actions",
+            "type": "array"
+          },
+          "target_action_id": {
+            "minLength": 1,
+            "title": "Target Action Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "target_action_id",
+          "reason"
+        ],
+        "title": "PlanEdit",
+        "type": "object"
+      },
+      "RepairResult": {
+        "additionalProperties": false,
+        "description": "Structured EPCR solver outcome and applied edits for one recovery attempt.",
+        "properties": {
+          "attempts": {
+            "default": 1,
+            "minimum": 0.0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/PlanEdit"
+            },
+            "title": "Edits",
+            "type": "array"
+          },
+          "elapsed_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "original_revision": {
+            "minimum": 0.0,
+            "title": "Original Revision",
+            "type": "integer"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "remaining_violations": {
+            "items": {
+              "$ref": "#/components/schemas/Violation"
+            },
+            "title": "Remaining Violations",
+            "type": "array"
+          },
+          "repaired_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repaired_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repaired Revision"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SolverStatus"
+          }
+        },
+        "required": [
+          "status",
+          "original_revision",
+          "reason"
+        ],
+        "title": "RepairResult",
+        "type": "object"
+      },
+      "ReportResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "COMMITTED",
+              "SIMULATED_ONLY"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "json",
+              "markdown"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "total_allocated_vnd": {
+            "minimum": 0.0,
+            "title": "Total Allocated Vnd",
+            "type": "integer"
+          },
+          "total_orders_vnd": {
+            "minimum": 0.0,
+            "title": "Total Orders Vnd",
+            "type": "integer"
+          },
+          "total_unresolved_vnd": {
+            "minimum": 0.0,
+            "title": "Total Unresolved Vnd",
+            "type": "integer"
+          },
+          "unresolved_cases": {
+            "items": {
+              "$ref": "#/components/schemas/DiscrepancyCaseSummary"
+            },
+            "title": "Unresolved Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "format",
+          "basis",
+          "status",
+          "total_orders_vnd",
+          "total_allocated_vnd",
+          "total_unresolved_vnd"
+        ],
+        "title": "ReportResponse",
+        "type": "object"
+      },
+      "RetryRunResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "parent_run_id": {
+            "title": "Parent Run Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "parent_run_id",
+          "status"
+        ],
+        "title": "RetryRunResponse",
+        "type": "object"
+      },
+      "Role": {
+        "enum": [
+          "requester",
+          "approver",
+          "admin",
+          "auditor"
+        ],
+        "title": "Role",
+        "type": "string"
+      },
+      "RowChange": {
+        "additionalProperties": false,
+        "description": "Exact before-after change for a single database row (including induced effects).",
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "changed_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Fields",
+            "type": "array"
+          },
+          "induced": {
+            "default": false,
+            "title": "Induced",
+            "type": "boolean"
+          },
+          "op": {
+            "$ref": "#/components/schemas/RowChangeOp"
+          },
+          "pk": {
+            "minLength": 1,
+            "title": "Pk",
+            "type": "string"
+          },
+          "table": {
+            "minLength": 1,
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "pk",
+          "op"
+        ],
+        "title": "RowChange",
+        "type": "object"
+      },
+      "RowChangeOp": {
+        "enum": [
+          "INSERT",
+          "UPDATE",
+          "DELETE"
+        ],
+        "title": "RowChangeOp",
+        "type": "string"
+      },
+      "RuleValidationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "expression_ast": {
+            "additionalProperties": true,
+            "title": "Expression Ast",
+            "type": "object"
+          },
+          "rule_id": {
+            "minLength": 1,
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "HARD",
+              "SOFT"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "timing": {
+            "enum": [
+              "ALWAYS",
+              "AT_END"
+            ],
+            "title": "Timing",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "timing",
+          "severity",
+          "expression_ast",
+          "description"
+        ],
+        "title": "RuleValidationRequest",
+        "type": "object"
+      },
+      "RuleValidationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "activated": {
+            "const": false,
+            "default": false,
+            "title": "Activated",
+            "type": "boolean"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid"
+        ],
+        "title": "RuleValidationResponse",
+        "type": "object"
+      },
+      "RunAuditResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "chain_valid": {
+            "title": "Chain Valid",
+            "type": "boolean"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TraceEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "chain_valid"
+        ],
+        "title": "RunAuditResponse",
+        "type": "object"
+      },
+      "RunCasesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/DiscrepancyCaseSummary"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "RunCasesResponse",
+        "type": "object"
+      },
+      "RunDetailResponse": {
+        "additionalProperties": false,
+        "description": "Canonical GET /api/v1/runs/{run_id} response shape.",
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/DiscrepancyCaseSummary"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/RowChange"
+            },
+            "title": "Diff",
+            "type": "array"
+          },
+          "package_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Hash"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repairs": {
+            "items": {
+              "$ref": "#/components/schemas/RepairResult"
+            },
+            "title": "Repairs",
+            "type": "array"
+          },
+          "revision": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "trace": {
+            "items": {
+              "$ref": "#/components/schemas/TraceEvent"
+            },
+            "title": "Trace",
+            "type": "array"
+          },
+          "unresolved_goals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unresolved Goals",
+            "type": "array"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/Violation"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "RunDetailResponse",
+        "type": "object"
+      },
+      "RunEvidenceResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/Evidence"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "evidence"
+        ],
+        "title": "RunEvidenceResponse",
+        "type": "object"
+      },
+      "RunStatus": {
+        "description": "Twelve canonical run lifecycle states (IMPLEMENTATION_PLAN §4).",
+        "enum": [
+          "PREPARING",
+          "AWAITING_APPROVAL",
+          "APPROVED",
+          "NEEDS_REVIEW",
+          "SAFE_STOP",
+          "NOTHING_TO_DO",
+          "REJECTED",
+          "DRIFTED",
+          "ROLLED_BACK",
+          "COMMITTED",
+          "PARTIAL_COMPLETED",
+          "FAILED"
+        ],
+        "title": "RunStatus",
+        "type": "string"
+      },
+      "RunTraceResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TraceEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "repairs": {
+            "items": {
+              "$ref": "#/components/schemas/RepairResult"
+            },
+            "title": "Repairs",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "smt_results": {
+            "items": {
+              "$ref": "#/components/schemas/SmtComparisonResult"
+            },
+            "title": "Smt Results",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/Violation"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "RunTraceResponse",
+        "type": "object"
+      },
+      "SessionLoginRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "SessionLoginRequest",
+        "type": "object"
+      },
+      "SessionLoginResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "token_type": {
+            "const": "bearer",
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/SessionUserInfo"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_at",
+          "user"
+        ],
+        "title": "SessionLoginResponse",
+        "type": "object"
+      },
+      "SessionUserInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Branch Ids",
+            "type": "array"
+          },
+          "permission_version": {
+            "minimum": 1.0,
+            "title": "Permission Version",
+            "type": "integer"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "tenant_id",
+          "roles",
+          "branch_ids",
+          "permission_version"
+        ],
+        "title": "SessionUserInfo",
+        "type": "object"
+      },
+      "SmtComparisonResult": {
+        "additionalProperties": false,
+        "description": "Result of Z3 policy non-escalation check: SAT(child AND NOT parent) rejects.",
+        "properties": {
+          "elapsed_ms": {
+            "minimum": 0.0,
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SmtStatus"
+          },
+          "witness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Witness"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "elapsed_ms"
+        ],
+        "title": "SmtComparisonResult",
+        "type": "object"
+      },
+      "SmtStatus": {
+        "enum": [
+          "SAT",
+          "UNSAT",
+          "UNKNOWN"
+        ],
+        "title": "SmtStatus",
+        "type": "string"
+      },
+      "SolverStatus": {
+        "enum": [
+          "OPTIMAL",
+          "FEASIBLE",
+          "UNSAT",
+          "UNKNOWN",
+          "TIMEOUT",
+          "SKIPPED"
+        ],
+        "title": "SolverStatus",
+        "type": "string"
+      },
+      "SourceLocator": {
+        "additionalProperties": false,
+        "description": "Exact immutable pointer into a raw imported source.",
+        "properties": {
+          "record_pk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Pk"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "source_hash": {
+            "minLength": 1,
+            "title": "Source Hash",
+            "type": "string"
+          },
+          "source_id": {
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_type": {
+            "minLength": 1,
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "source_type",
+          "source_hash"
+        ],
+        "title": "SourceLocator",
+        "type": "object"
+      },
+      "TraceEvent": {
+        "additionalProperties": false,
+        "description": "Scoped canonical trace / hash-chain audit event.",
+        "properties": {
+          "actor_id": {
+            "minLength": 1,
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "event_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Hash"
+          },
+          "event_id": {
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_type": {
+            "minLength": 1,
+            "title": "Event Type",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "prev_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Hash"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 1.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "stage": {
+            "minLength": 1,
+            "title": "Stage",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "run_id",
+          "seq",
+          "stage",
+          "event_type",
+          "actor_id"
+        ],
+        "title": "TraceEvent",
+        "type": "object"
+      },
+      "VersionStamp": {
+        "additionalProperties": false,
+        "description": "Immutable version vector pinning baseline state across policy, simulation, and commit.",
+        "properties": {
+          "contract_version": {
+            "default": "contracts-v1",
+            "minLength": 1,
+            "title": "Contract Version",
+            "type": "string"
+          },
+          "data_version": {
+            "minimum": 0.0,
+            "title": "Data Version",
+            "type": "integer"
+          },
+          "evidence_version": {
+            "minimum": 0.0,
+            "title": "Evidence Version",
+            "type": "integer"
+          },
+          "policy_version": {
+            "minLength": 1,
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "rule_version": {
+            "minLength": 1,
+            "title": "Rule Version",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "domain-0001",
+            "minLength": 1,
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_version",
+          "policy_version",
+          "rule_version",
+          "evidence_version"
+        ],
+        "title": "VersionStamp",
+        "type": "object"
+      },
+      "Violation": {
+        "additionalProperties": false,
+        "description": "Scope-sanitized violation record consumed by EPCR, audit, and API responses.",
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "allowed_repair_ops": {
+            "items": {
+              "$ref": "#/components/schemas/EditOp"
+            },
+            "title": "Allowed Repair Ops",
+            "type": "array"
+          },
+          "baseline_delta": {
+            "$ref": "#/components/schemas/BaselineDelta",
+            "default": "NEW"
+          },
+          "code": {
+            "$ref": "#/components/schemas/ViolationCode"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "magnitude": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magnitude"
+          },
+          "repairable": {
+            "default": true,
+            "title": "Repairable",
+            "type": "boolean"
+          },
+          "resource_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Resource Keys",
+            "type": "array"
+          },
+          "rule_id": {
+            "minLength": 1,
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "sanitized_detail": {
+            "minLength": 1,
+            "title": "Sanitized Detail",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/ViolationSeverity",
+            "default": "HARD"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/ViolationStage"
+          }
+        },
+        "required": [
+          "code",
+          "stage",
+          "rule_id",
+          "sanitized_detail"
+        ],
+        "title": "Violation",
+        "type": "object"
+      },
+      "ViolationCode": {
+        "enum": [
+          "INVALID_PLAN_SCHEMA",
+          "CYCLIC_DEPENDENCY",
+          "UNKNOWN_TOOL",
+          "INVALID_ARGUMENTS",
+          "UNAUTHORIZED_TOOL",
+          "ARG_OUT_OF_SCOPE",
+          "BRANCH_OUT_OF_SCOPE",
+          "TENANT_OUT_OF_SCOPE",
+          "DATE_OUT_OF_SCOPE",
+          "PROTECTED_TABLE_WRITE",
+          "POLICY_ESCALATION_REJECTED",
+          "POLICY_SMT_UNKNOWN",
+          "MISSING_EVIDENCE",
+          "INELIGIBLE_EVIDENCE",
+          "PROVENANCE_VIOLATION",
+          "CAPABILITY_DENIED",
+          "BUDGET_EXCEEDED",
+          "PRECONDITION_FAILED",
+          "POSTCONDITION_FAILED",
+          "ALWAYS_INVARIANT_FAILED",
+          "AT_END_INVARIANT_FAILED",
+          "PAYMENT_OVER_ALLOCATED",
+          "ORDER_OVER_ALLOCATED",
+          "PAYMENT_NOT_CONFIRMED",
+          "INVALID_STATUS_TRANSITION",
+          "UNDECLARED_SIDE_EFFECT",
+          "GOAL_NOT_MET",
+          "HANDLER_EXCEPTION",
+          "APPROVAL_REQUIRED",
+          "STATE_DRIFT_DETECTED",
+          "DIFF_MISMATCH_ROLLBACK"
+        ],
+        "title": "ViolationCode",
+        "type": "string"
+      },
+      "ViolationSeverity": {
+        "enum": [
+          "HARD",
+          "SOFT"
+        ],
+        "title": "ViolationSeverity",
+        "type": "string"
+      },
+      "ViolationStage": {
+        "enum": [
+          "SCHEMA",
+          "POLICY",
+          "PROVENANCE",
+          "SIMULATION",
+          "VERIFICATION",
+          "COMMIT"
+        ],
+        "title": "ViolationStage",
+        "type": "string"
+      }
+    }
+  },
+  "info": {
+    "description": "Policy-Aware, Simulation-First and Self-Recovering AI Agent for Business Data Reconciliation and Safe Remediation (Plan v6.0 — BE-01A Foundation Checkpoint).",
+    "title": "DataGuard Agentic System API",
+    "version": "0.1.0-foundation"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Service and schema readiness check",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/imports": {
+      "post": {
+        "operationId": "upload_import_api_v1_imports_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_import_api_v1_imports_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Upload raw CSV/XLSX/SQLite source file (read-only raw storage)",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/v1/imports/{import_id}": {
+      "get": {
+        "operationId": "get_import_api_v1_imports__import_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportMetadataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch scoped import metadata and SHA-256 fingerprint",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/v1/imports/{import_id}/mapping": {
+      "put": {
+        "operationId": "confirm_import_mapping_api_v1_imports__import_id__mapping_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmMappingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmMappingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Confirm versioned column mapping (authorized admin only)",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/v1/imports/{import_id}/schema": {
+      "get": {
+        "operationId": "get_import_schema_api_v1_imports__import_id__schema_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSchemaPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Preview detected source schema and mapping proposal",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/v1/rules/validate": {
+      "post": {
+        "operationId": "validate_rule_api_v1_rules_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleValidationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleValidationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Validate a typed rule proposal without activating it",
+        "tags": [
+          "rules"
+        ]
+      }
+    },
+    "/api/v1/runs": {
+      "post": {
+        "operationId": "create_run_api_v1_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Create and synchronously prepare a reconciliation run (supports Idempotency-Key)",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_v1_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch full run outcome (status, plan, violations, trace, diff, edits, receipt)",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/audit": {
+      "get": {
+        "operationId": "get_run_audit_api_v1_runs__run_id__audit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch scoped hash-chain audit timeline and commit receipt",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/cases": {
+      "get": {
+        "operationId": "get_run_cases_api_v1_runs__run_id__cases_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCasesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "List scoped discrepancy cases and evidence references for a run",
+        "tags": [
+          "cases-evidence"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/commit": {
+      "post": {
+        "operationId": "commit_run_api_v1_runs__run_id__commit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Revalidate state and atomically commit an approved package (Idempotency-Key required)",
+        "tags": [
+          "approvals-commit"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/decision": {
+      "post": {
+        "operationId": "decide_run_api_v1_runs__run_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDecisionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Record separate approver decision bound to exact package_hash",
+        "tags": [
+          "approvals-commit"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/evidence/{evidence_id}": {
+      "get": {
+        "operationId": "get_run_evidence_api_v1_runs__run_id__evidence__evidence_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "evidence_id",
+            "required": true,
+            "schema": {
+              "title": "Evidence Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEvidenceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Inspect scoped evidence record, source locator, claim, and eligibility",
+        "tags": [
+          "cases-evidence"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/matches/confirm": {
+      "post": {
+        "operationId": "confirm_run_match_api_v1_runs__run_id__matches_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmMatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmMatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Confirm or reject an existing ambiguous match candidate (expected_version checked)",
+        "tags": [
+          "cases-evidence"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/plans/{rev}/diff": {
+      "get": {
+        "operationId": "get_plan_diff_api_v1_runs__run_id__plans__rev__diff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Rev",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDiffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch scoped predicted or committed before-after row diff for a plan revision",
+        "tags": [
+          "diff"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/report": {
+      "get": {
+        "operationId": "get_run_report_api_v1_runs__run_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch deterministic reconciliation report (committed or explicitly labeled simulated)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/retry": {
+      "post": {
+        "operationId": "retry_run_api_v1_runs__run_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Create a new linked run from refreshed baseline after drift or eligible review",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/trace": {
+      "get": {
+        "operationId": "get_run_trace_api_v1_runs__run_id__trace_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTraceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch scoped graph events, policy SMT witnesses, and EPCR repair trace",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/session": {
+      "post": {
+        "operationId": "create_session_api_v1_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionLoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Authenticate demo account and issue expiring server token",
+        "tags": [
+          "session"
+        ]
+      }
+    }
+  }
+}
