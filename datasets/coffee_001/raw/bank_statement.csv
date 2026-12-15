@@ -1,0 +1,6 @@
+provider_id,provider_txn_id,branch_scope,amount_vnd,currency,status,occurred_at,reference_note
+VCB,TXN-BANK-P100,A,600000,VND,Confirmed,2026-12-09T12:00:00+07:00,Batch settlement A101-A103
+VCB,TXN-BANK-P100,A,600000,VND,Confirmed,2026-12-09T12:00:00+07:00,Duplicate export row for P100
+VCB,TXN-BANK-P101,A,200000,VND,Confirmed,2026-12-09T14:25:00+07:00,Payment for order A104
+VCB,TXN-BANK-P201,B,150000,VND,Confirmed,2026-12-09T15:15:00+07:00,Payment for order B201
+VCB,TXN-BANK-P301,C,180000,VND,Confirmed,2026-12-09T16:10:00+07:00,Payment for order C301

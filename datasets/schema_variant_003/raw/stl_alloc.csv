@@ -1,0 +1,4 @@
+alloc_ref,ext_ref,ord_code,alloc_amt,store_cd
+AL-001,ERP-TXN-100,E101,250000,A
+AL-002,ERP-TXN-100,E102,200000,A
+AL-003,ERP-TXN-100,E103,150000,A

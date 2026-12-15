@@ -1,0 +1,32 @@
+schema_variant: minimart_001_v2
+version: 1
+status: confirmed
+sources:
+  don_hang_pos.csv:
+    entity: orders
+    columns:
+      order_id: ma_don_hang
+      branch_id: ma_chi_nhanh
+      order_date: ngay_ban
+      amount_vnd: tong_tien_vnd
+      currency: don_vi_tien
+      payment_status: trang_thai_tt
+  sao_ke_ngan_hang.csv:
+    entity: payments
+    columns:
+      provider_id: ngan_hang
+      provider_txn_id: ma_giao_dich
+      branch_scope: chi_nhanh
+      amount_vnd: so_tien
+      currency: loai_tien
+      effective_status: tinh_trang
+      occurred_at: thoi_gian_gd
+      reference_note: noi_dung
+  bang_ke_quyet_toan.csv:
+    entity: settlement_records
+    columns:
+      settlement_ref: ma_bang_ke
+      provider_txn_id: ma_giao_dich
+      order_id: ma_don_hang
+      amount_vnd: so_tien_phan_bo
+      branch_id: chi_nhanh
