@@ -7,8 +7,8 @@ app:
     - http://127.0.0.1:5173
 
 llm:
-  provider: anthropic
-  model: claude-sonnet-4-20250514
+  provider: gemini
+  model: gemini-3.5-flash-lite
   timeout_seconds: 30
   max_tool_steps: 12
 
