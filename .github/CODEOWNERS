@@ -1,0 +1,26 @@
+# Owners per docs/IMPLEMENTATION_PLAN.md §2. Replace <be*> with GitHub usernames, then uncomment.
+# Shared contracts need BE4 plus the affected owner (AGENTS.md).
+
+# /backend/src/dataguard/core/                 <be1> <be4>
+# /backend/src/dataguard/db/migrations/domain/ <be1>
+# /backend/src/dataguard/data_engine/          <be1>
+# /backend/src/dataguard/reconciliation/       <be1>
+# /backend/src/dataguard/evidence/             <be1>
+# /backend/src/dataguard/reporting/            <be1>
+# /frontend/                                   <be1>
+
+# /backend/src/dataguard/db/migrations/workflow/ <be2>
+# /backend/src/dataguard/identity/             <be2>
+# /backend/src/dataguard/policy/               <be2>
+# /backend/src/dataguard/execution/            <be2>
+# /backend/src/dataguard/audit/                <be2>
+
+# /backend/src/dataguard/tools/                <be3>
+# /backend/src/dataguard/simulation/           <be3>
+# /backend/src/dataguard/verification/         <be3>
+
+# /backend/src/dataguard/planner/              <be4>
+# /backend/src/dataguard/mcp/                  <be4>
+# /backend/src/dataguard/repair/               <be4>
+# /backend/src/dataguard/harness/              <be4>
+# /backend/src/dataguard/api/                  <be1> <be4>

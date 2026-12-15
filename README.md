@@ -160,37 +160,46 @@ EPCR là thiết kế đề xuất của nhóm, không phải tên một phươn
 
 ## 4. Cấu trúc thư mục
 
+Chi tiết và lý do: [docs/adr/0001-repo-layout.md](docs/adr/0001-repo-layout.md).
+
 ```
 dataguard-agentic-system/
-├── configs/                  # Enterprise policy, business rules, settings
-├── data/
-│   ├── raw/                  # CSV, Excel mẫu
-│   ├── seed/                 # Script tạo SQLite vận hành và dữ liệu sai lệch
-│   └── scenarios/            # Kịch bản demo và đánh giá
-├── src/dataguard/
-│   ├── core/                 # Schema dùng chung: Plan, ToolContract, Policy, Evidence, Violation
-│   ├── ingestion/            # Đọc CSV, Excel, SQLite
-│   ├── reconciliation/       # Đối soát, phát hiện sai lệch, Evidence Registry
-│   ├── planner/              # LLM Agent: NL task -> Plan DAG
-│   ├── mcp/                  # MCP server với read tools giới hạn theo policy
-│   ├── policy/               # Policy Enforcement Engine
-│   ├── simulation/           # Stateful Simulation Engine
-│   ├── repair/               # EPCR
-│   ├── execution/            # Approval, State Revalidation, Atomic Commit
-│   ├── audit/                # Audit Trail, Report
-│   ├── harness.py            # Verified Execution Harness
-│   └── cli.py
-├── tests/                    # unit/, integration/, fixtures/
-├── eval/                     # So sánh EPCR với LLM-only replanning
-├── docs/
-└── ui/                       # Giao diện phê duyệt (tùy chọn)
+├── AGENTS.md                 # Quy tắc cho thành viên và AI coding assistants
+├── backend/
+│   ├── configs/              # Enterprise policy, business rules, settings
+│   ├── src/dataguard/
+│   │   ├── core/             # Shared contracts (BE1 draft, BE4 review)
+│   │   ├── db/               # Connection, repositories, migrations/{domain,workflow}
+│   │   ├── data_engine/      # BE1: CSV/XLSX/SQLite loaders, mapping, normalize
+│   │   ├── reconciliation/   # BE1: matcher, discrepancy, cases
+│   │   ├── evidence/         # BE1: evidence registry, provenance graph
+│   │   ├── reporting/        # BE1: reports
+│   │   ├── identity/         # BE2: principal, session
+│   │   ├── policy/           # BE2: DSL, compiler, enforcer, SMT, capability, budgets
+│   │   ├── execution/        # BE2: approval, revalidation, atomic commit
+│   │   ├── audit/            # BE2: hash-chain audit
+│   │   ├── tools/            # BE3: typed tool registry + handlers (simulation & commit)
+│   │   ├── simulation/       # BE3: snapshot, scheduler, kernel, diff, resources
+│   │   ├── verification/     # BE3: invariants, baseline compare, goals
+│   │   ├── planner/          # BE4: intent, LangGraph, LLM adapter, prompts
+│   │   ├── mcp/              # BE4: scoped read server + client
+│   │   ├── repair/           # BE4: EPCR, 5 operators, Z3 Optimize
+│   │   ├── harness/          # BE4: prepare/loop/retry, run store
+│   │   ├── api/              # FastAPI app + routers (one per owner)
+│   │   └── cli.py            # Local-only seed / reset
+│   └── tests/                # unit/, integration/, security/, live/, fixtures/
+├── frontend/                 # BE1: React + TypeScript + Vite
+├── datasets/                 # Synthetic fixtures, 3 schema variants, scenarios
+├── var/                      # Runtime SQLite/uploads (gitignored)
+└── docs/                     # Spec, implementation plan, sprints, prompts, adr/
 ```
 
 Cài đặt môi trường phát triển:
 
 ```bash
+cd backend
 pip install -e ".[dev]"
-pytest
+python -m pytest
 ```
 
 ## 5. Phân công
