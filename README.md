@@ -202,32 +202,27 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-## 5. Phân công
+## 5. Phân công và lộ trình (Plan v6.0)
 
-Công việc được chia theo luồng xử lý của pipeline. Mỗi thành viên phụ trách một phần agent/symbolic control và phần dữ liệu/runtime gắn liền với nó.
+Nguồn kế hoạch thực thi chính thức: [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) và [docs/sprints/](docs/sprints/).
 
-| | Thành viên 1: Understand & Authorize | Thành viên 2: Simulate, Repair & Execute |
-| --- | --- | --- |
-| Agent & Control | `planner/`, `policy/` (Task Policy Compiler, Enforcer, Z3 SMT Policy Comparison, Provenance) | `repair/` (EPCR, Z3 Optimize), `harness.py` |
-| Data & Runtime | `ingestion/`, `reconciliation/`, `mcp/` | `simulation/` (Sandbox, Handlers, Verifier, Diff), `execution/`, `audit/` |
-| Bàn giao | `Plan`, `Evidence`, policy `Violation` | simulation `Violation`, kế hoạch đã sửa, kết quả commit |
+| Owner | Module chính | API routers sở hữu | Reviewer chính |
+| --- | --- | --- | --- |
+| **BE1 — Full-stack** | `core/` (draft), `db/migrations/domain/`, `data_engine/`, `reconciliation/`, `evidence/`, `reporting/`, `frontend/` | `health`, `imports`, `cases`, `reports` | BE3 (data), BE4 (contracts/FE) |
+| **BE2 — Policy & Secure Execution** | `identity/`, `policy/`, `execution/`, `audit/`, `db/migrations/workflow/` | `session`, `rules`, `approvals`, `audit` | BE4 |
+| **BE3 — Stateful Simulation** | `tools/`, `simulation/`, `verification/` | `diff` | BE2 |
+| **BE4 — Agent & EPCR (Tech Lead)** | `planner/`, `mcp/`, `repair/`, `harness/`, tích hợp `api/` & OpenAPI | `runs` (+ đăng ký router chung) | BE1 |
 
-Ranh giới giữa hai phần:
+### Lộ trình 4 Sprint
 
-- `core/` là hợp đồng chung; mọi thay đổi cần cả hai thành viên review.
-- Tool Contracts và Handlers do Thành viên 2 phụ trách; danh sách tool được thống nhất từ đầu.
-- Kế hoạch do EPCR sửa luôn phải đi qua `enforcer.check(plan)` của Thành viên 1; EPCR không tự mở rộng quyền.
-- Interface chính: `enforcer.check(plan) -> list[Violation]` và `simulator.run(plan) -> SimulationResult`.
+| Sprint | BE1 | BE2 | BE3 | BE4 |
+| --- | --- | --- | --- | --- |
+| **S1** | `BE-01A` Foundation checkpoint → `BE-01B` Data → `BE-01C` FE shell | `BE-02` Policy & Identity | `BE-03` Simulation & Handlers | `BE-04` Contract Review, Planner & Harness |
+| **S2** | `BE-05` Evidence & Report API + `BE-05F` FE happy path | `BE-06` Approval, Drift, Commit & Audit | `BE-07` Simulation Completeness & Diff API | `BE-08` Live MCP, Harness & Run API |
+| **S3** | `BE-09` Confirmed Matching & Evidence + `BE-09F` FE Core Inspectors | `BE-10` SMT & Provenance Enforcement | `BE-11` Resource Graph & Repair Support | `BE-12` Full EPCR (Z3 Optimize) & Recovery |
+| **S4** | `BE-13` Data Regression + `BE-13F` Full-stack Release | `BE-14` Execution & Security Regression | `BE-15` Simulation & Repair Regression | `BE-16` E2E, Docker & Release Handoff |
 
-### Lộ trình
+Xem quy tắc phối hợp tại [AGENTS.md](AGENTS.md) và trạng thái Foundation Checkpoint tại [docs/foundation-status.md](docs/foundation-status.md).
 
-| Giai đoạn | Thành viên 1 | Thành viên 2 |
-| --- | --- | --- |
-| 0. Thống nhất (làm chung) | Chốt schema `core/`, danh sách tool, 3–5 kịch bản trong `data/scenarios/`, hai interface chính | (làm chung) |
-| 1. Vertical slice (1 kịch bản) | Dữ liệu mẫu, đối soát, planner cơ bản, enforcer cơ bản | Sandbox, 2–3 handlers, verifier cơ bản, EPCR với `REMOVE` |
-| 2. Hoàn thiện | SMT Policy Comparison, provenance, MCP server | Đủ 5 loại edit, Z3 Optimize, repair budget, commit, rollback, state drift |
-| 3. Đánh giá & demo (làm chung) | Baseline LLM-only replanning, UI phê duyệt | Chạy EPCR trên benchmark, demo |
-
-Mỗi thành viên dùng stub cho phần của người còn lại ở giai đoạn 1 để làm việc song song. Làm việc trên branch riêng, merge vào `main` qua pull request và cần pass integration test theo kịch bản.
 
 

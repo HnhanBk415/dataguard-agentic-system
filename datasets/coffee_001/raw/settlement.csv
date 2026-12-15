@@ -1,0 +1,4 @@
+settlement_ref,provider_txn_id,order_id,allocated_amount_vnd,branch_id,verified
+STL-001,TXN-BANK-P100,A101,250000,A,true
+STL-002,TXN-BANK-P100,A102,200000,A,true
+STL-003,TXN-BANK-P100,A103,150000,A,true

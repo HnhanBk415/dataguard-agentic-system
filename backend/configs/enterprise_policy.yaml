@@ -1,12 +1,92 @@
-# Trusted enterprise policy. Default deny: only listed tools are allowed.
+# Trusted enterprise baseline policy (v6.0 draft — BE2 enforces in BE-02/BE-10).
+# Default deny: anything not explicitly allowed is rejected. Deny overrides allow.
+policy_id: enterprise-baseline-v1
 version: 1
+tenant_id: coffee-001
+default_effect: deny
+protected_tables:
+  - raw_sources
+  - source_records
+  - payments
+allowed_fields:
+  orders:
+    - payment_status
+  payment_allocations:
+    - payment_id
+    - order_id
+    - amount_vnd
+    - evidence_id
+    - idempotency_key
+    - status
+  payment_source_links:
+    - payment_id
+    - source_record_id
+    - verified_by_rule
+  review_cases:
+    - branch_id
+    - order_id
+    - payment_id
+    - discrepancy_type
+    - reason_code
+    - evidence_ids_json
+    - status
+    - idempotency_key
+budgets:
+  max_affected_records: 100
+  max_gross_allocation_vnd: 50000000
+  max_operations: 50
 rules:
-  - tool: read_orders
+  # Scoped read tools (MCP read-only surface)
+  - tool: inspect_schema
+    kind: read
     effect: allow
-  - tool: read_payments
+  - tool: search_orders
+    kind: read
     effect: allow
-  # - tool: update_payment_status
-  #   effect: allow
-  #   requires_evidence: true
-  #   arg_constraints:
-  #     - {arg: amount, op: le, value: 5000000}
+  - tool: search_payments
+    kind: read
+    effect: allow
+  - tool: reconcile_records
+    kind: read
+    effect: allow
+  - tool: get_record_evidence
+    kind: read
+    effect: allow
+  - tool: get_business_rules
+    kind: read
+    effect: allow
+  - tool: generate_reconciliation_report
+    kind: read
+    effect: allow
+  # Write proposals (sandboxed + verified + human-approved before commit)
+  - tool: allocate_payment
+    kind: write
+    effect: allow
+    requires_evidence: true
+    requires_approval: true
+    arg_constraints:
+      - arg: amount_vnd
+        op: gt
+        value: 0
+      - arg: amount_vnd
+        op: le
+        value: 5000000
+  - tool: update_payment_status
+    kind: write
+    effect: allow
+    requires_evidence: true
+    requires_approval: true
+    arg_constraints:
+      - arg: status
+        op: in
+        value: [Pending, Partial, Paid, Review]
+  - tool: link_source_record
+    kind: write
+    effect: allow
+    requires_evidence: true
+    requires_approval: true
+  - tool: create_review_case
+    kind: write
+    effect: allow
+    requires_evidence: true
+    requires_approval: true

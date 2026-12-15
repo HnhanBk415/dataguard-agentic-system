@@ -1,0 +1,32 @@
+schema_variant: erp_variant_003_v3
+version: 1
+status: confirmed
+sources:
+  ord_export.csv:
+    entity: orders
+    columns:
+      order_id: ord_code
+      branch_id: store_cd
+      order_date: created_ts
+      amount_vnd: gross_amt
+      currency: ccy
+      payment_status: pay_sts
+  txn_ledger.csv:
+    entity: payments
+    columns:
+      provider_id: gw_id
+      provider_txn_id: ext_ref
+      branch_scope: store_cd
+      amount_vnd: net_amt
+      currency: ccy
+      effective_status: txn_state
+      occurred_at: posted_ts
+      reference_note: memo
+  stl_alloc.csv:
+    entity: settlement_records
+    columns:
+      settlement_ref: alloc_ref
+      provider_txn_id: ext_ref
+      order_id: ord_code
+      amount_vnd: alloc_amt
+      branch_id: store_cd

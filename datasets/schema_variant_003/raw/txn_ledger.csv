@@ -1,0 +1,4 @@
+gw_id,ext_ref,store_cd,net_amt,ccy,txn_state,posted_ts,memo
+MOMO,ERP-TXN-100,A,600000,VND,Confirmed,2026-12-09T12:10:00+07:00,Batch E101-E103
+MOMO,ERP-TXN-101,A,200000,VND,Confirmed,2026-12-09T14:05:00+07:00,Order E104
+MOMO,ERP-TXN-301,C,180000,VND,Confirmed,2026-12-09T16:05:00+07:00,Order E301

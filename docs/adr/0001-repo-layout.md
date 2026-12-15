@@ -43,5 +43,6 @@ FOUNDATION_CHECKPOINT §1 suggests `backend/src/dataguard/{...}`, `frontend/`, `
 ## Consequences
 
 - Install and test from `backend/`: `pip install -e ".[dev]"`, `python -m pytest`.
-- Still to add in BE-01A: FastAPI/uvicorn dependencies, `docker-compose.yml`, CI workflow, Vite scaffold (BE-01C), `docs/openapi.json`, `docs/foundation-status.md`.
-- `.github/CODEOWNERS` has placeholders; fill in GitHub usernames and uncomment.
+- Completed in BE-01A: FastAPI/uvicorn/langgraph dependencies in `backend/pyproject.toml`, typed shared contracts in `core/`, domain migration `0001_initial_domain.sql` + demo seed CLI + 3 schema variant fixtures in `datasets/`, `/api/v1` FastAPI bootstrap + `GET /api/v1/health` + typed `501` placeholders, `docs/openapi.json`, React/TypeScript/Vite foundation shell in `frontend/`, `.github/workflows/ci.yml`, and `docs/foundation-status.md`.
+- Still scheduled after BE-01A sign-off: `docker-compose.yml` (S4 BE-16), workflow migrations (BE2 BE-02/06), core engine implementations (BE-01B, BE-02, BE-03, BE-04), full FE screens (BE-01C).
+- `.github/CODEOWNERS` has placeholders; fill in GitHub usernames and uncomment during sign-off.

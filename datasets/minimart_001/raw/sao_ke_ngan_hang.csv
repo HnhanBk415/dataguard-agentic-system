@@ -1,0 +1,4 @@
+ngan_hang,ma_giao_dich,chi_nhanh,so_tien,loai_tien,tinh_trang,thoi_gian_gd,noi_dung
+ACB,MM-TXN-100,A,600000,VND,Confirmed,2026-12-09T12:15:00+07:00,Quyet toan gop M101 M102 M103
+ACB,MM-TXN-101,A,200000,VND,Confirmed,2026-12-09T13:35:00+07:00,Thanh toan don M104
+ACB,MM-TXN-201,B,150000,VND,Confirmed,2026-12-09T15:05:00+07:00,Thanh toan don M201
