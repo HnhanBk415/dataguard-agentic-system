@@ -176,6 +176,21 @@ def test_cors_allows_configured_origin_and_blocks_unknown_origin(tmp_path: Path)
     assert blocked.headers.get("access-control-allow-origin") is None
 
 
+def _normalize_uploadfile_schema(node: object) -> object:
+    """Normalize FastAPI >=0.168 adding format='binary' alongside contentMediaType."""
+    if isinstance(node, dict):
+        normalized = {k: _normalize_uploadfile_schema(v) for k, v in node.items()}
+        if (
+            normalized.get("contentMediaType") == "application/octet-stream"
+            and normalized.get("format") == "binary"
+        ):
+            normalized.pop("format")
+        return normalized
+    if isinstance(node, list):
+        return [_normalize_uploadfile_schema(item) for item in node]
+    return node
+
+
 def test_committed_openapi_snapshot_matches_runtime_and_has_no_reset_route() -> None:
     settings = load_settings()
     snapshot_path = settings.repo_root / "docs" / "openapi.json"
@@ -183,7 +198,7 @@ def test_committed_openapi_snapshot_matches_runtime_and_has_no_reset_route() -> 
 
     committed = json.loads(snapshot_path.read_text(encoding="utf-8"))
     runtime = create_app(settings).openapi()
-    assert committed == runtime
+    assert _normalize_uploadfile_schema(committed) == _normalize_uploadfile_schema(runtime)
 
     # Ensure no debug/reset mutation route is publicly exposed
     for path in runtime["paths"]:
