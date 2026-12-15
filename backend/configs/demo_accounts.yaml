@@ -1,0 +1,39 @@
+# DEMO-ONLY local identity configuration (BE2 owns session/auth in BE-02).
+# Never use in production; passwords below are SHA-256 demo digests of local demo passwords.
+# Local demo password for all accounts below: "dataguard-demo-2026"
+version: 1
+demo_only: true
+token_ttl_minutes: 120
+accounts:
+  - user_id: acc_branch_ab
+    username: accountant_a
+    display_name: "Kế toán chi nhánh A/B (Demo Requester)"
+    tenant_id: coffee-001
+    roles: [requester]
+    branch_ids: [A, B]
+    permission_version: 1
+    password_sha256: "779669d93bdbb8da8f415e2c084bb697bd8644c84e2d02709acd7d14734aa9c6"
+  - user_id: mgr_branch_a
+    username: manager_a
+    display_name: "Quản lý chi nhánh A (Demo Approver)"
+    tenant_id: coffee-001
+    roles: [approver]
+    branch_ids: [A]
+    permission_version: 1
+    password_sha256: "779669d93bdbb8da8f415e2c084bb697bd8644c84e2d02709acd7d14734aa9c6"
+  - user_id: acc_branch_c
+    username: accountant_c
+    display_name: "Kế toán chi nhánh C (Demo Scope Isolation)"
+    tenant_id: coffee-001
+    roles: [requester]
+    branch_ids: [C]
+    permission_version: 1
+    password_sha256: "779669d93bdbb8da8f415e2c084bb697bd8644c84e2d02709acd7d14734aa9c6"
+  - user_id: admin_coffee
+    username: admin
+    display_name: "Quản trị viên hệ thống (Demo Admin)"
+    tenant_id: coffee-001
+    roles: [admin, approver, requester]
+    branch_ids: [A, B, C]
+    permission_version: 1
+    password_sha256: "779669d93bdbb8da8f415e2c084bb697bd8644c84e2d02709acd7d14734aa9c6"

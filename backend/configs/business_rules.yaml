@@ -1,4 +1,38 @@
-# Business invariants checked by the simulation verifier.
-invariants: []
-  # - name: payment_not_exceed_order
-  #   expr: "SELECT COUNT(*) = 0 FROM payments p JOIN orders o ON p.order_id = o.id WHERE p.amount > o.total"
+# Admin-approved business rules registry (v6.0 draft — read-only to LLM).
+# Free-text rulebooks/memos are never executable rules without admin approval.
+version: 1
+status: approved
+tenant_id: coffee-001
+rules:
+  - rule_id: R01_PAID_REQUIRES_FULL_ALLOCATION
+    timing: AT_END
+    severity: HARD
+    description: "Order may be marked Paid only when verified allocations equal payable amount and no blockers exist."
+  - rule_id: R02_RAW_SOURCES_IMMUTABLE
+    timing: ALWAYS
+    severity: HARD
+    description: "Raw imported files and source_records rows are strictly immutable."
+  - rule_id: R03_AMBIGUITY_MUST_REVIEW
+    timing: AT_END
+    severity: HARD
+    description: "Heuristic or ambiguous matches (amount/date alone) require manual review and cannot auto-commit."
+  - rule_id: R04_PAYMENT_BALANCE_CAP
+    timing: ALWAYS
+    severity: HARD
+    description: "Total active allocations for any canonical payment must not exceed effective confirmed amount."
+  - rule_id: R05_ORDER_PAYABLE_CAP
+    timing: ALWAYS
+    severity: HARD
+    description: "Total active allocations for any order must not exceed order payable amount."
+  - rule_id: R06_BRANCH_SCOPE_STRICT
+    timing: ALWAYS
+    severity: HARD
+    description: "All reads, evidence, and writes must remain strictly within authenticated task branch scope."
+  - rule_id: R07_ELIGIBLE_EVIDENCE_REQUIRED
+    timing: ALWAYS
+    severity: HARD
+    description: "Every allocation edge must be backed by verified, unrevoked, eligible evidence for the exact pair."
+  - rule_id: R08_NO_DUPLICATE_CANONICAL_MONEY
+    timing: ALWAYS
+    severity: HARD
+    description: "Repeated raw exports of the same provider transaction map to one canonical payment; never duplicate funds."
