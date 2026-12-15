@@ -1,1 +1,15 @@
-"""LLM provider adapter (one real provider; FakeLLM lives in tests only)."""
+"""LLM provider adapter exports (real Gemini adapter; FakeLLM lives strictly in tests/)."""
+
+from .base import LLMClient, LLMErrorCode, LLMProviderError, LLMRequest, LLMResponse
+from .gemini import DEFAULT_GEMINI_MODEL, GeminiLLMClient, create_llm_client
+
+__all__ = [
+    "DEFAULT_GEMINI_MODEL",
+    "GeminiLLMClient",
+    "LLMClient",
+    "LLMErrorCode",
+    "LLMProviderError",
+    "LLMRequest",
+    "LLMResponse",
+    "create_llm_client",
+]
