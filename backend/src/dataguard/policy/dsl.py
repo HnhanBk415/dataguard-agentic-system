@@ -1,1 +1,316 @@
-"""Typed policy AST (YAML/JSON) with strict validation."""
+"""Typed Policy DSL loader, Business Rules registry, and pure argument constraint evaluator."""
+
+from __future__ import annotations
+
+import re
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import Field, StrictInt, ValidationError, model_validator
+
+from dataguard.core.base import StrictModel
+from dataguard.core.contracts import TOOL_CATALOGUE
+from dataguard.core.plan import ActionKind, ReadToolName, WriteToolName
+from dataguard.core.policy_model import ArgConstraint, ArgOp, CumulativeBudget, Effect, PolicyRule
+from dataguard.core.settings import AppSettings, load_settings
+
+MAX_REGEX_LENGTH = 256
+MANDATORY_PROTECTED_TABLES: tuple[str, ...] = ("raw_sources", "source_records", "payments")
+
+
+class PolicyDSLValidationError(ValueError):
+    """Raised when a policy DSL or business rules document fails strict schema/AST validation."""
+
+
+def is_strict_int(value: Any) -> bool:
+    """Return True iff value is an int and explicitly NOT a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _normalize_scalar(value: Any) -> Any:
+    if isinstance(value, Enum):
+        return value.value
+    return value
+
+
+def _is_supported_primitive(value: Any) -> bool:
+    norm = _normalize_scalar(value)
+    return isinstance(norm, (str, bool)) or is_strict_int(norm)
+
+
+def _values_equal_strict(actual: Any, expected: Any) -> bool:
+    a = _normalize_scalar(actual)
+    e = _normalize_scalar(expected)
+    if isinstance(a, bool) != isinstance(e, bool):
+        return False
+    if is_strict_int(a) and is_strict_int(e):
+        return a == e
+    if isinstance(a, str) and isinstance(e, str):
+        return a == e
+    if isinstance(a, bool) and isinstance(e, bool):
+        return a == e
+    return False
+
+
+def validate_arg_constraint(constraint: ArgConstraint) -> None:
+    """Validate that an ArgConstraint operator and literal value form a legal typed AST node."""
+    op = constraint.op
+    val = _normalize_scalar(constraint.value)
+
+    if op in (ArgOp.LT, ArgOp.LE, ArgOp.GT, ArgOp.GE):
+        if not is_strict_int(val):
+            raise PolicyDSLValidationError(
+                f"Constraint on '{constraint.arg}' with op '{op.value}' requires an integer value."
+            )
+        return
+
+    if op in (ArgOp.IN, ArgOp.NOT_IN):
+        if not isinstance(val, list) or not val:
+            raise PolicyDSLValidationError(
+                f"Constraint on '{constraint.arg}' with op '{op.value}' requires a non-empty list."
+            )
+        has_bool = False
+        has_int = False
+        for item in val:
+            if not _is_supported_primitive(item):
+                raise PolicyDSLValidationError(
+                    f"Constraint on '{constraint.arg}' with op '{op.value}' contains unsupported "
+                    f"element type: {type(item).__name__}."
+                )
+            norm_item = _normalize_scalar(item)
+            if isinstance(norm_item, bool):
+                has_bool = True
+            elif is_strict_int(norm_item):
+                has_int = True
+        if has_bool and has_int:
+            raise PolicyDSLValidationError(
+                f"Constraint on '{constraint.arg}' cannot mix bool and int elements."
+            )
+        return
+
+    if op == ArgOp.REGEX:
+        if not isinstance(val, str) or not val:
+            raise PolicyDSLValidationError(
+                f"Constraint on '{constraint.arg}' with op 'regex' requires a non-empty string."
+            )
+        if len(val) > MAX_REGEX_LENGTH:
+            raise PolicyDSLValidationError(
+                f"Regex constraint on '{constraint.arg}' exceeds max length {MAX_REGEX_LENGTH}."
+            )
+        try:
+            re.compile(val)
+        except re.error as exc:
+            raise PolicyDSLValidationError(
+                f"Invalid regex pattern on '{constraint.arg}': {exc}"
+            ) from exc
+        return
+
+    if op in (ArgOp.EQ, ArgOp.NEQ):
+        if not _is_supported_primitive(val):
+            raise PolicyDSLValidationError(
+                f"Constraint on '{constraint.arg}' with op '{op.value}' requires str, int, or bool."
+            )
+        return
+
+    raise PolicyDSLValidationError(f"Unsupported argument operator: {op}")
+
+
+def validate_policy_rule(rule: PolicyRule) -> None:
+    """Validate that a PolicyRule targets a frozen catalogue tool with legal kind and AST nodes."""
+    if rule.tool not in TOOL_CATALOGUE:
+        raise PolicyDSLValidationError(f"Unknown tool in policy rule: '{rule.tool}'.")
+
+    contract = TOOL_CATALOGUE[rule.tool]
+    if rule.kind == "read":
+        try:
+            ReadToolName(rule.tool)
+        except ValueError as exc:
+            raise PolicyDSLValidationError(
+                f"Tool '{rule.tool}' is not a valid read tool for kind='read'."
+            ) from exc
+        if contract.kind != ActionKind.READ:
+            raise PolicyDSLValidationError(
+                f"Tool '{rule.tool}' catalogue kind mismatch for kind='read'."
+            )
+    elif rule.kind == "write":
+        try:
+            WriteToolName(rule.tool)
+        except ValueError as exc:
+            raise PolicyDSLValidationError(
+                f"Tool '{rule.tool}' is not a valid write tool for kind='write'."
+            ) from exc
+        if contract.kind != ActionKind.WRITE:
+            raise PolicyDSLValidationError(
+                f"Tool '{rule.tool}' catalogue kind mismatch for kind='write'."
+            )
+    else:
+        raise PolicyDSLValidationError(f"Invalid rule kind: '{rule.kind}'.")
+
+    if rule.branches is not None:
+        cleaned = [b.strip() for b in rule.branches if isinstance(b, str) and b.strip()]
+        if not cleaned or len(cleaned) != len(rule.branches) or len(cleaned) != len(set(cleaned)):
+            raise PolicyDSLValidationError(
+                f"Rule for tool '{rule.tool}' has empty or duplicate branch entries."
+            )
+
+    for constraint in rule.arg_constraints:
+        validate_arg_constraint(constraint)
+
+
+class EnterprisePolicyDocument(StrictModel):
+    """Typed baseline enterprise policy document loaded from enterprise_policy.yaml."""
+
+    policy_id: str = Field(min_length=1)
+    version: StrictInt = Field(ge=1)
+    tenant_id: str = Field(min_length=1)
+    default_effect: Effect = Effect.DENY
+    protected_tables: list[str] = Field(
+        default_factory=lambda: list(MANDATORY_PROTECTED_TABLES)
+    )
+    allowed_fields: dict[str, list[str]] = Field(default_factory=dict)
+    budgets: CumulativeBudget = Field(default_factory=CumulativeBudget)
+    rules: list[PolicyRule] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_ast(self) -> EnterprisePolicyDocument:
+        if self.default_effect != Effect.DENY:
+            raise ValueError("Enterprise policy must enforce default_effect='deny' (fail-closed).")
+        for tbl in self.protected_tables:
+            if not tbl.strip():
+                raise ValueError("protected_tables must not contain blank table names.")
+        for tbl, cols in self.allowed_fields.items():
+            if not tbl.strip():
+                raise ValueError("allowed_fields keys must be non-empty table names.")
+            if any(not c.strip() for c in cols):
+                raise ValueError(f"allowed_fields for '{tbl}' contains blank column names.")
+        for rule in self.rules:
+            validate_policy_rule(rule)
+        return self
+
+
+class ApprovedBusinessRuleSpec(StrictModel):
+    """Single admin-approved business rule specification (never free-text LLM input)."""
+
+    rule_id: str = Field(min_length=1)
+    timing: Literal["ALWAYS", "AT_END"]
+    severity: Literal["HARD", "SOFT"]
+    description: str = Field(min_length=1)
+
+
+class BusinessRulesRegistry(StrictModel):
+    """Admin-approved versioned business rules registry loaded from business_rules.yaml."""
+
+    version: StrictInt = Field(ge=1)
+    status: Literal["approved"]
+    tenant_id: str = Field(min_length=1)
+    rules: list[ApprovedBusinessRuleSpec] = Field(min_length=1)
+
+    @property
+    def rule_version_str(self) -> str:
+        return f"rules-v{self.version}"
+
+
+def parse_enterprise_policy(raw: dict[str, Any]) -> EnterprisePolicyDocument:
+    """Parse and strictly validate a raw dict into an EnterprisePolicyDocument."""
+    if not isinstance(raw, dict):
+        raise PolicyDSLValidationError("Enterprise policy document must be a mapping object.")
+    try:
+        return EnterprisePolicyDocument.model_validate(raw)
+    except (ValidationError, ValueError) as exc:
+        raise PolicyDSLValidationError(f"Invalid enterprise policy DSL: {exc}") from exc
+
+
+def load_enterprise_policy(
+    settings: AppSettings | None = None,
+    *,
+    filename: str = "enterprise_policy.yaml",
+) -> EnterprisePolicyDocument:
+    """Load and validate enterprise_policy.yaml from the configured config directory."""
+    app_settings = settings or load_settings()
+    raw = app_settings.load_yaml_config(filename)
+    if not raw:
+        raise PolicyDSLValidationError(f"Enterprise policy file '{filename}' is missing or empty.")
+    return parse_enterprise_policy(raw)
+
+
+def load_business_rules_registry(
+    settings: AppSettings | None = None,
+    *,
+    filename: str = "business_rules.yaml",
+) -> BusinessRulesRegistry:
+    """Load and validate admin-approved business_rules.yaml from the configured config directory."""
+    app_settings = settings or load_settings()
+    raw = app_settings.load_yaml_config(filename)
+    if not raw:
+        raise PolicyDSLValidationError(f"Business rules file '{filename}' is missing or empty.")
+    try:
+        return BusinessRulesRegistry.model_validate(raw)
+    except (ValidationError, ValueError) as exc:
+        raise PolicyDSLValidationError(f"Invalid business rules registry: {exc}") from exc
+
+
+def evaluate_arg_constraint(
+    constraint: ArgConstraint,
+    args: dict[str, Any],
+) -> tuple[bool, str]:
+    """Evaluate one typed ArgConstraint against tool args with strict missing-arg fail-closed.
+
+    Semantics mirror the Sprint 3 Z3 SMT encoder 1:1:
+    - Missing or None constrained argument ALWAYS evaluates to False (fail-closed).
+    - Python bool is never accepted as an integer in numeric comparisons.
+    """
+    if constraint.arg not in args or args[constraint.arg] is None:
+        return (False, f"Required constrained argument '{constraint.arg}' is missing.")
+
+    actual = _normalize_scalar(args[constraint.arg])
+    expected = _normalize_scalar(constraint.value)
+    op = constraint.op
+
+    if op == ArgOp.EQ:
+        ok = _values_equal_strict(actual, expected)
+        return (ok, "" if ok else f"Argument '{constraint.arg}' does not equal required value.")
+
+    if op == ArgOp.NEQ:
+        ok = not _values_equal_strict(actual, expected)
+        return (ok, "" if ok else f"Argument '{constraint.arg}' matches forbidden value.")
+
+    if op == ArgOp.IN:
+        if not isinstance(expected, list):
+            return (False, f"Constraint '{constraint.arg}' has malformed 'in' domain.")
+        ok = any(_values_equal_strict(actual, item) for item in expected)
+        return (ok, "" if ok else f"Argument '{constraint.arg}' is outside allowed value set.")
+
+    if op == ArgOp.NOT_IN:
+        if not isinstance(expected, list):
+            return (False, f"Constraint '{constraint.arg}' has malformed 'not_in' domain.")
+        ok = not any(_values_equal_strict(actual, item) for item in expected)
+        return (ok, "" if ok else f"Argument '{constraint.arg}' is in a forbidden value set.")
+
+    if op in (ArgOp.LT, ArgOp.LE, ArgOp.GT, ArgOp.GE):
+        if not is_strict_int(actual) or not is_strict_int(expected):
+            return (
+                False,
+                f"Argument '{constraint.arg}' requires an integer for '{op.value}' comparison.",
+            )
+        if op == ArgOp.LT:
+            ok = actual < expected
+        elif op == ArgOp.LE:
+            ok = actual <= expected
+        elif op == ArgOp.GT:
+            ok = actual > expected
+        else:
+            ok = actual >= expected
+        return (
+            ok,
+            ""
+            if ok
+            else f"Argument '{constraint.arg}' violates numeric bound ({op.value} {expected}).",
+        )
+
+    if op == ArgOp.REGEX:
+        if not isinstance(actual, str) or not isinstance(expected, str):
+            return (False, f"Argument '{constraint.arg}' requires a string for regex matching.")
+        ok = re.search(expected, actual) is not None
+        return (ok, "" if ok else f"Argument '{constraint.arg}' does not match required pattern.")
+
+    return (False, f"Unsupported operator '{op}' on argument '{constraint.arg}'.")
