@@ -39,7 +39,7 @@ ENDPOINT_READINESS_MATRIX: list[EndpointReadiness] = [
     _ep("POST /api/v1/runs/{run_id}/commit", "BE2", "S2 BE-06"),
     _ep("POST /api/v1/runs/{run_id}/retry", "BE4", "S3 BE-12"),
     _ep("GET /api/v1/runs/{run_id}/trace", "BE4", "S3 BE-12"),
-    _ep("GET /api/v1/runs/{run_id}/plans/{rev}/diff", "BE3", "S2 BE-07"),
+    _ep("GET /api/v1/runs/{run_id}/plans/{rev}/diff", "BE3", "S2 BE-07", "ready"),
     _ep("GET /api/v1/runs/{run_id}/report", "BE1", "S2 BE-05"),
     _ep("GET /api/v1/runs/{run_id}/audit", "BE2", "S2 BE-06"),
 ]
