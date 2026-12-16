@@ -6,10 +6,12 @@ from collections.abc import Callable
 
 from fastapi import Depends, HTTPException, Request, status
 
+from dataguard.core.interfaces import PolicyService
 from dataguard.core.policy_model import Principal, Role
 from dataguard.core.settings import AppSettings, load_settings
 from dataguard.db.connection import get_connection
 from dataguard.identity.session import AuthenticationError, SessionManager
+from dataguard.policy import DefaultPolicyService
 
 
 def get_settings(request: Request) -> AppSettings:
@@ -31,6 +33,19 @@ def get_session_manager(
     manager = SessionManager(settings)
     request.app.state.session_manager = manager
     return manager
+
+
+def get_policy_service(
+    request: Request,
+    settings: AppSettings = Depends(get_settings),
+) -> PolicyService:
+    """Return app-scoped BE2 PolicyService instance bound to current AppSettings."""
+    svc = getattr(request.app.state, "policy_service", None)
+    if svc is not None:
+        return svc
+    svc = DefaultPolicyService(settings)
+    request.app.state.policy_service = svc
+    return svc
 
 
 def require_principal(
