@@ -85,6 +85,11 @@ def _insert_custom_evidence(
     uses = allowed_uses if allowed_uses is not None else ["reconciliation", "allocation"]
     conn = get_connection(db_file)
     try:
+        sr_row = conn.execute(
+            "SELECT source_hash FROM source_records WHERE source_record_id = 'SR-BANK-002'"
+        ).fetchone()
+        real_hash = str(sr_row["source_hash"]) if sr_row is not None else "hash-bank"
+        entity_id = order_id or payment_id or "A101"
         with conn:
             conn.execute(
                 """
@@ -95,7 +100,7 @@ def _insert_custom_evidence(
                     allowed_uses_json, eligibility, evidence_version, revoked, created_at
                 ) VALUES (
                     ?, 'coffee-001', ?, ?, 'Synthetic test evidence',
-                    'IMP-BANK-001', 'SR-BANK-002', 'hash-bank', '{}',
+                    'IMP-BANK-001', 'SR-BANK-002', ?, '{}',
                     ?, ?, ?, 'financial_data',
                     ?, ?, 1, ?, '2026-12-09T17:00:00+00:00'
                 )
@@ -104,6 +109,7 @@ def _insert_custom_evidence(
                     evidence_id,
                     json.dumps(branch_scope),
                     relation,
+                    real_hash,
                     payment_id,
                     order_id,
                     amount_bound_vnd,
@@ -111,6 +117,16 @@ def _insert_custom_evidence(
                     eligibility,
                     revoked,
                 ),
+            )
+            conn.execute(
+                """
+                INSERT INTO evidence_edges (
+                    edge_id, tenant_id, edge_type, from_node_type, from_node_id,
+                    to_node_type, to_node_id, version, created_at
+                ) VALUES (?, 'coffee-001', 'MATCHED_BY', 'CanonicalEntity', ?, 'Evidence', ?, 1,
+                          '2026-12-09T17:00:00+00:00')
+                """,
+                (f"ED-TEST-{evidence_id}", entity_id, evidence_id),
             )
     finally:
         conn.close()
