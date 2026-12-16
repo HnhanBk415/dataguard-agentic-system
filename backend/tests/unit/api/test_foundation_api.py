@@ -74,19 +74,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
         ),
         (
             "POST",
-            "/api/v1/rules/validate",
-            {
-                "json": {
-                    "rule_id": "R01",
-                    "timing": "AT_END",
-                    "severity": "HARD",
-                    "expression_ast": {"op": "eq"},
-                    "description": "Test rule",
-                }
-            },
-        ),
-        (
-            "POST",
             "/api/v1/runs",
             {
                 "json": {

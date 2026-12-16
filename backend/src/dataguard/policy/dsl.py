@@ -314,3 +314,249 @@ def evaluate_arg_constraint(
         return (ok, "" if ok else f"Argument '{constraint.arg}' does not match required pattern.")
 
     return (False, f"Unsupported operator '{op}' on argument '{constraint.arg}'.")
+
+
+RULE_ID_PATTERN = re.compile(r"^[A-Z0-9_]{3,64}$")
+MAX_RULE_AST_DEPTH = 10
+ALLOWED_RULE_AST_OPS: frozenset[str] = frozenset(
+    {
+        "and",
+        "or",
+        "not",
+        "eq",
+        "neq",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "in",
+        "not_in",
+        "forall",
+        "implies",
+        "sum_le",
+        "field_ref",
+    }
+)
+_FORBIDDEN_AST_KEYS: frozenset[str] = frozenset(
+    {"sql", "raw_sql", "query", "python", "code", "eval", "exec", "script"}
+)
+_SQL_FRAGMENT_RE = re.compile(
+    r"\b(SELECT|DROP|UPDATE|DELETE|INSERT|ALTER|TRUNCATE|UNION|EXEC|PRAGMA)\b|;|--",
+    re.IGNORECASE,
+)
+_CODE_FRAGMENT_RE = re.compile(r"(__import__|eval\s*\(|exec\s*\(|lambda\s+)")
+
+ALLOWED_RULE_DOMAIN_SCHEMA: dict[str, frozenset[str]] = {
+    "orders": frozenset(
+        {
+            "order_id",
+            "tenant_id",
+            "branch_id",
+            "order_date",
+            "amount_vnd",
+            "currency",
+            "payment_status",
+        }
+    ),
+    "payments": frozenset(
+        {
+            "payment_id",
+            "tenant_id",
+            "provider_id",
+            "branch_scope",
+            "amount_vnd",
+            "currency",
+            "effective_status",
+            "occurred_at",
+        }
+    ),
+    "payment_allocations": frozenset(
+        {
+            "allocation_id",
+            "tenant_id",
+            "payment_id",
+            "order_id",
+            "amount_vnd",
+            "evidence_id",
+            "status",
+        }
+    ),
+    "settlement_records": frozenset(
+        {
+            "settlement_id",
+            "tenant_id",
+            "payment_id",
+            "order_id",
+            "amount_vnd",
+            "evidence_id",
+            "eligibility",
+        }
+    ),
+    "evidence": frozenset(
+        {
+            "evidence_id",
+            "tenant_id",
+            "relation",
+            "payment_id",
+            "order_id",
+            "amount_bound_vnd",
+            "eligibility",
+            "revoked",
+        }
+    ),
+    "review_cases": frozenset(
+        {"case_id", "tenant_id", "branch_id", "order_id", "payment_id", "reason_code", "status"}
+    ),
+    "payment_source_links": frozenset(
+        {"link_id", "tenant_id", "payment_id", "source_record_id", "verified_by_rule"}
+    ),
+}
+
+
+def validate_rule_expression_ast(
+    *,
+    rule_id: str,
+    timing: str,
+    severity: str,
+    expression_ast: dict[str, Any],
+    description: str,
+) -> list[str]:
+    """Validate a proposed typed rule AST safely without activating it at runtime."""
+    errors: list[str] = []
+
+    if not RULE_ID_PATTERN.fullmatch(rule_id):
+        errors.append(
+            f"rule_id '{rule_id}' must match ^[A-Z0-9_]{{3,64}}$."
+        )
+    if timing not in ("ALWAYS", "AT_END"):
+        errors.append(f"Unsupported rule timing '{timing}'.")
+    if severity not in ("HARD", "SOFT"):
+        errors.append(f"Unsupported rule severity '{severity}'.")
+    if not description.strip() or _SQL_FRAGMENT_RE.search(description):
+        errors.append("Rule description must be non-empty plain text without raw SQL.")
+
+    if not isinstance(expression_ast, dict) or not expression_ast:
+        errors.append("expression_ast must be a non-empty typed AST object.")
+        return errors
+
+    def _validate_field_reference(ref: str, path: str) -> None:
+        if _SQL_FRAGMENT_RE.search(ref) or _CODE_FRAGMENT_RE.search(ref):
+            errors.append(f"{path}: field reference contains forbidden SQL/code syntax.")
+            return
+        if "." in ref:
+            parts = ref.split(".")
+            if len(parts) != 2 or not all(parts):
+                errors.append(f"{path}: malformed dotted field reference '{ref}'.")
+                return
+            tbl, col = parts
+            if tbl in MANDATORY_PROTECTED_TABLES and tbl != "payments":
+                errors.append(
+                    f"{path}: rule AST cannot reference protected raw source table '{tbl}'."
+                )
+                return
+            cols = ALLOWED_RULE_DOMAIN_SCHEMA.get(tbl)
+            if cols is None:
+                errors.append(f"{path}: unknown domain table '{tbl}' in field reference.")
+                return
+            if col not in cols:
+                errors.append(f"{path}: unknown field '{col}' on table '{tbl}'.")
+
+    def _walk(node: Any, depth: int, path: str) -> None:
+        if depth > MAX_RULE_AST_DEPTH:
+            errors.append(f"{path}: AST nesting exceeds maximum depth {MAX_RULE_AST_DEPTH}.")
+            return
+
+        if isinstance(node, str):
+            if _SQL_FRAGMENT_RE.search(node) or _CODE_FRAGMENT_RE.search(node):
+                errors.append(f"{path}: string literal contains forbidden raw SQL or code.")
+            return
+
+        if isinstance(node, list):
+            if not node:
+                errors.append(f"{path}: AST list cannot be empty.")
+                return
+            for idx, item in enumerate(node):
+                _walk(item, depth + 1, f"{path}[{idx}]")
+            return
+
+        if not isinstance(node, dict):
+            return
+
+        if not node:
+            errors.append(f"{path}: AST object node cannot be empty.")
+            return
+
+        for key in node:
+            key_lower = str(key).strip().lower()
+            if key_lower in _FORBIDDEN_AST_KEYS:
+                errors.append(
+                    f"{path}.{key}: raw SQL or arbitrary code keys are strictly forbidden."
+                )
+            if key_lower in ("target_table", "write_table", "mutate_table"):
+                tbl_val = str(node[key]).strip()
+                if tbl_val in MANDATORY_PROTECTED_TABLES:
+                    errors.append(
+                        f"{path}.{key}: rule AST cannot target protected table '{tbl_val}'."
+                    )
+
+        if "op" in node:
+            op = node["op"]
+            if not isinstance(op, str) or op not in ALLOWED_RULE_AST_OPS:
+                errors.append(f"{path}.op: unsupported AST operator '{op}'.")
+            else:
+                if op == "field_ref":
+                    tbl = node.get("table")
+                    col = node.get("field") or node.get("column")
+                    if isinstance(tbl, str) and isinstance(col, str):
+                        _validate_field_reference(f"{tbl}.{col}", path)
+                    elif isinstance(node.get("path"), str):
+                        _validate_field_reference(str(node["path"]), path)
+                    else:
+                        errors.append(f"{path}: field_ref requires 'table'/'field' or 'path'.")
+                elif op in ("and", "or"):
+                    args = node.get("args")
+                    if not isinstance(args, list) or len(args) < 1:
+                        errors.append(f"{path}: '{op}' requires non-empty 'args' list.")
+                elif op == "not":
+                    if "arg" not in node and "args" not in node:
+                        errors.append(f"{path}: 'not' requires 'arg'.")
+                elif op == "forall":
+                    if not isinstance(node.get("var"), str) or not isinstance(
+                        node.get("collection"), str
+                    ):
+                        errors.append(f"{path}: 'forall' requires 'var' and 'collection'.")
+                    if "predicate" not in node:
+                        errors.append(f"{path}: 'forall' requires 'predicate'.")
+                elif op == "implies":
+                    has_pair = "antecedent" in node and "consequent" in node
+                    has_args = isinstance(node.get("args"), list) and len(node["args"]) == 2
+                    if not (has_pair or has_args):
+                        errors.append(
+                            f"{path}: 'implies' requires 'antecedent'/'consequent' or 2 'args'."
+                        )
+                elif op == "sum_le":
+                    limit = node.get("limit")
+                    if (
+                        limit is not None
+                        and not is_strict_int(limit)
+                        and not isinstance(limit, str)
+                    ):
+                        errors.append(f"{path}: 'sum_le' limit must be integer or field name.")
+        elif depth == 1:
+            errors.append(f"{path}: root expression_ast must specify a valid 'op'.")
+
+        if isinstance(node.get("field"), str):
+            _validate_field_reference(str(node["field"]), f"{path}.field")
+        if isinstance(node.get("collection"), str):
+            coll = str(node["collection"])
+            if coll in MANDATORY_PROTECTED_TABLES and coll != "payments":
+                errors.append(f"{path}.collection: protected raw table '{coll}' forbidden.")
+            elif coll not in ALLOWED_RULE_DOMAIN_SCHEMA and coll not in ("actions", "allocations"):
+                errors.append(f"{path}.collection: unknown domain collection '{coll}'.")
+
+        for k, v in node.items():
+            if isinstance(v, (dict, list, str)):
+                _walk(v, depth + 1, f"{path}.{k}")
+
+    _walk(expression_ast, 1, "expression_ast")
+    return errors

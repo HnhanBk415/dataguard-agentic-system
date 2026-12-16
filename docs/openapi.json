@@ -2874,6 +2874,7 @@
     },
     "/api/v1/rules/validate": {
       "post": {
+        "description": "Validate a proposed typed rule AST; never activates rules at runtime.",
         "operationId": "validate_rule_api_v1_rules_validate_post",
         "requestBody": {
           "content": {
