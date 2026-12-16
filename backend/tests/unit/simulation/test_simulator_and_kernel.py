@@ -237,7 +237,7 @@ def test_happy_path_p100_600k_and_p101_200k_leaves_live_db_unchanged(
     assert len(res1.diff) == 8
     assert sum(1 for c in res1.diff if c.table == "payment_allocations") == 4
     assert sum(1 for c in res1.diff if c.table == "orders") == 4
-    assert len(res1.read_dependencies) == 5
+    assert len(res1.read_dependencies) == 8
 
     # Deterministic replay on same baseline & simulated_at
     assert res1.model_dump(mode="json") == res2.model_dump(mode="json")

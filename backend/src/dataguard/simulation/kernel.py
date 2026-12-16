@@ -364,12 +364,14 @@ def execute_plan(
                     )
                 ]
 
-        # Deduplicate per-action violations by (code, rule_id, resource_keys)
+        # Deduplicate per-action violations by (code, rule_id, resource_keys);
+        # put baseline-compared `always_blocking` before `post_violations` so
+        # BaselineDelta.WORSENED is preserved over uncompared postcondition defaults.
         seen_step_keys: set[tuple[Any, ...]] = set()
         for v in [
             *effect_violations,
-            *post_violations,
             *always_blocking,
+            *post_violations,
             *after_hook_violations,
         ]:
             vkey = (v.code, v.rule_id, tuple(sorted(v.resource_keys)))
