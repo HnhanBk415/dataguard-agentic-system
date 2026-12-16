@@ -1,4 +1,4 @@
-# BE-01B mapping confirmation: contract review required
+# BE-01B mapping confirmation and retrieval
 
 Status: proposed; review with BE1, BE2 and BE4 before integration.
 
@@ -9,15 +9,26 @@ has a tenant ID but no branch scope; individual `source_records` may have a
 branch, or an unresolved NULL branch. Before the import service exists there is
 no authoritative scoped schema or stable source version to validate.
 
-The mapping proposal and validation functions therefore accept an already
-scoped schema from a trusted caller and do not persist or confirm mappings.
-They do not establish authorization. `mapping_version` is not treated as a
-source version, and tenant membership alone is not treated as branch access.
+Migration 0002 adds an append-only schema history for each import. During intake,
+the backend calls `record_import_schema` inside its write transaction with the
+observed hash, selected table, ordered headers and complete verified branch set.
+If any branch is unresolved, intake supplies an empty set and access is denied.
+These arguments come from trusted intake, never the confirmation request.
+A changed schema descriptor creates a new source version and invalidates the
+previous mapping. An identical descriptor reuses its existing version.
 
-For review: define an authoritative source-version lifecycle and how an admin
-gets access to the complete import schema and any preview rows, including records
-with unknown branch. The import service should obtain current identity and scope,
-validate the confirmed mapping against the authoritative schema, check source
-version and update `mapping_versions` and `imports` atomically. If a schema or
-public contract change is needed, use a reviewed migration and contract update.
-Until then, confirmation must fail closed and the API remains not implemented.
+`confirm_mapping` accepts the server-authenticated principal and frozen request.
+It checks admin role, tenant, full branch coverage, hash, current source version
+and column selection. It writes the revision, supersedes earlier versions and
+updates the import and global data version in one SQLite transaction. A retry
+of the current confirmed selection returns the same version.
+`read_mapping` returns that selection and its confirmation metadata to a
+principal covering the whole import. It exposes no sample rows.
+
+The demo seed stores version 1 from the confirmed fixture configuration. Running
+the seed on an older demo DB restores missing history for matching demo files.
+Other legacy imports need trusted intake and explicit confirmation.
+
+Review points for BE1/BE2/BE4 include the intake scope contract and one selected
+table per import. The import service provides trusted metadata in branch 4 and
+the imports router supplies live session principals in branch 5.

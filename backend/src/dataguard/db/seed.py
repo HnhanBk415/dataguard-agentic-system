@@ -5,10 +5,16 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
-from dataguard.core.base import utc_now
+import yaml
+
+from dataguard.api.schemas import ConfirmMappingRequest
+from dataguard.core.base import canonical_json, utc_now
+from dataguard.data_engine.mapping import validate_mapping
+from dataguard.data_engine.mapping_store import record_import_schema
 from dataguard.db.connection import get_connection
 from dataguard.db.migrations import apply_migrations
 
@@ -43,6 +49,63 @@ def _ensure_safe_reset_path(db_path: Path, allowed_root: Path | None) -> None:
             raise ValueError(
                 f"Refusing to reset DB outside allowed demo root ({root_resolved}): {resolved}"
             ) from exc
+
+
+def _seed_mapping_history(
+    conn: sqlite3.Connection,
+    dataset: Path,
+    hashes: dict[str, str],
+    sources: dict[str, list[dict[str, str]]],
+) -> int:
+    """Restore only the original demo confirmations with matching bytes and no history."""
+    config = yaml.safe_load((dataset / "mapping.yaml").read_text(encoding="utf-8"))
+    if config["status"] != "confirmed":
+        raise ValueError("expected confirmed seed fixture")
+    missing = conn.execute(
+        "SELECT i.* FROM imports i WHERE tenant_id=? AND schema_variant=? AND "
+        "mapping_version=1 AND mapping_status='confirmed' AND uploaded_by='admin_coffee' "
+        "AND created_at=? AND NOT EXISTS "
+        "(SELECT 1 FROM mapping_versions WHERE import_id=i.import_id)"
+        " AND NOT EXISTS (SELECT 1 FROM import_schemas WHERE import_id=i.import_id)",
+        (DEMO_TENANT_ID, config["schema_variant"], DEMO_SEED_TIMESTAMP),
+    ).fetchall()
+    restored = 0
+    for row in missing:
+        name = row["filename"]
+        if hashes.get(name) != row["file_sha256"]:
+            continue
+        fixture = config["sources"][name]
+        records = sources[name]
+        columns = tuple(records[0])
+        mapping = validate_mapping(columns, fixture["entity"], fixture["columns"])
+        branch_field = "branch_scope" if fixture["entity"] == "payments" else "branch_id"
+        version = record_import_schema(
+            conn,
+            row["import_id"],
+            file_sha256=hashes[name],
+            columns=columns,
+            branch_ids=sorted({r[mapping[branch_field]] for r in records}),
+        )
+        request = ConfirmMappingRequest(
+            source_version=version,
+            schema_variant=config["schema_variant"],
+            entity=fixture["entity"],
+            column_mapping=mapping,
+        )
+        conn.execute(
+            "INSERT INTO mapping_versions "
+            "(mapping_id,import_id,version,mapping_json,status,confirmed_by,confirmed_at) "
+            "VALUES (?,?,1,?,'confirmed',?,?)",
+            (
+                f"seed:{row['import_id']}:1",
+                row["import_id"],
+                canonical_json(request),
+                row["uploaded_by"],
+                DEMO_SEED_TIMESTAMP,
+            ),
+        )
+        restored += 1
+    return restored
 
 
 def seed_demo_database(
@@ -83,13 +146,32 @@ def seed_demo_database(
     pos_rows = _load_csv_rows(pos_csv)
     bank_rows = _load_csv_rows(bank_csv)
     settlement_rows = _load_csv_rows(settlement_csv)
+    hashes = {
+        pos_csv.name: pos_hash,
+        bank_csv.name: bank_hash,
+        settlement_csv.name: settlement_hash,
+    }
+    sources = {
+        pos_csv.name: pos_rows,
+        bank_csv.name: bank_rows,
+        settlement_csv.name: settlement_rows,
+    }
 
     conn = get_connection(target_db)
     try:
         applied = apply_migrations(conn, groups=("domain", "workflow"))
 
-        existing_state = conn.execute("SELECT id FROM system_state WHERE id = 1").fetchone()
+        existing_state = conn.execute("SELECT db_id FROM system_state WHERE id = 1").fetchone()
         if existing_state is not None:
+            if existing_state["db_id"] == DEMO_DB_ID:
+                conn.execute("BEGIN IMMEDIATE")
+                with conn:
+                    if _seed_mapping_history(conn, raw_dir.parent, hashes, sources):
+                        conn.execute(
+                            "UPDATE system_state SET data_version=data_version+1, updated_at=? "
+                            "WHERE id=1",
+                            (utc_now().isoformat(),),
+                        )
             return {
                 "seeded": False,
                 "already_initialized": True,
@@ -167,6 +249,7 @@ def seed_demo_database(
                 """,
                 imports,
             )
+            _seed_mapping_history(conn, raw_dir.parent, hashes, sources)
 
             # Seed raw POS source_records + canonical orders
             for idx, row in enumerate(pos_rows, start=2):
