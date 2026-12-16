@@ -1,5 +1,7 @@
-"""Policy Enforcement Engine: typed DSL, effective policy compiler, and runtime enforcer."""
+"""Policy Enforcement Engine: typed DSL, compiler, capability, budgets, and runtime hooks."""
 
+from .budgets import CumulativeBudgetTracker, extract_action_record_keys, snapshot_budget_metrics
+from .capability import verify_action_evidence
 from .compiler import PolicyCompiler, compute_effective_policy_hash
 from .dsl import (
     MANDATORY_PROTECTED_TABLES,
@@ -15,21 +17,28 @@ from .dsl import (
     validate_policy_rule,
 )
 from .enforcer import PolicyEnforcer, evaluate_policy_rules
+from .events import DefaultPolicyService, PolicyEngine
 
 __all__ = [
     "ApprovedBusinessRuleSpec",
     "BusinessRulesRegistry",
+    "CumulativeBudgetTracker",
+    "DefaultPolicyService",
     "EnterprisePolicyDocument",
     "MANDATORY_PROTECTED_TABLES",
     "PolicyCompiler",
     "PolicyDSLValidationError",
     "PolicyEnforcer",
+    "PolicyEngine",
     "compute_effective_policy_hash",
     "evaluate_arg_constraint",
     "evaluate_policy_rules",
+    "extract_action_record_keys",
     "load_business_rules_registry",
     "load_enterprise_policy",
     "parse_enterprise_policy",
+    "snapshot_budget_metrics",
     "validate_arg_constraint",
     "validate_policy_rule",
+    "verify_action_evidence",
 ]
