@@ -8,8 +8,9 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from dataguard.audit.trail import AuditTrailService
 from dataguard.core.base import VersionStamp, sha256_canonical, utc_now
 from dataguard.core.execution import (
     ApprovalDecision,
@@ -25,8 +26,10 @@ from dataguard.core.settings import AppSettings, load_settings
 from dataguard.core.simulation import SimulationResult
 from dataguard.core.violation import Violation
 from dataguard.db.connection import get_connection, get_db_identity
-from dataguard.identity.session import AuthenticationError, SessionManager
 from dataguard.policy import DefaultPolicyService, load_business_rules_registry
+
+if TYPE_CHECKING:
+    from dataguard.identity.session import SessionManager
 
 DEFAULT_APPROVAL_TTL_MINUTES = 60
 
@@ -200,10 +203,17 @@ class ApprovalManager:
         self._db_path = Path(db_path)
         self._settings = settings or load_settings(db_path=self._db_path)
         self._policy_service: PolicyService = policy_service or DefaultPolicyService(self._settings)
-        self._session_manager = session_manager or SessionManager(self._settings)
+        if session_manager is None:
+            from dataguard.identity.session import SessionManager
+
+            session_manager = SessionManager(self._settings)
+        self._session_manager = session_manager
         self._approval_ttl_minutes = max(1, approval_ttl_minutes)
         self._clock = clock
-        self._audit_trail = audit_trail
+        self._audit_trail = audit_trail or AuditTrailService(
+            self._db_path,
+            settings=self._settings,
+        )
 
     @property
     def db_path(self) -> Path:
@@ -340,7 +350,8 @@ class ApprovalManager:
 
                 # Ensure workflow run row exists or can validly move to AWAITING_APPROVAL
                 existing_run = conn.execute(
-                    "SELECT status, tenant_id, requester_id FROM workflow_runs WHERE run_id = ?",
+                    "SELECT status, tenant_id, requester_id, outcome_json "
+                    "FROM workflow_runs WHERE run_id = ?",
                     (run_id,),
                 ).fetchone()
                 outcome = RunOutcome(
@@ -351,6 +362,7 @@ class ApprovalManager:
                     diff=simulation.diff,
                     package_hash=package_hash,
                 )
+                prev_trace = []
 
                 if existing_run is not None:
                     if (
@@ -368,6 +380,16 @@ class ApprovalManager:
                             f"Run '{run_id}' in status '{cur_status.value}' cannot prepare "
                             f"a new approval package."
                         )
+                    if existing_run["outcome_json"]:
+                        prev_outcome = RunOutcome.model_validate_json(
+                            str(existing_run["outcome_json"])
+                        )
+                        prev_trace = list(prev_outcome.trace)
+                        outcome.parent_run_id = prev_outcome.parent_run_id
+                        outcome.cases = list(prev_outcome.cases)
+                        outcome.trace = list(prev_outcome.trace)
+                        outcome.repairs = list(prev_outcome.repairs)
+                        outcome.unresolved_goals = list(prev_outcome.unresolved_goals)
                     conn.execute(
                         """
                         UPDATE workflow_runs
@@ -460,6 +482,14 @@ class ApprovalManager:
                 )
 
                 if self._audit_trail is not None:
+                    if prev_trace and hasattr(self._audit_trail, "ingest_prepare_trace"):
+                        self._audit_trail.ingest_prepare_trace(
+                            conn,
+                            run_id=run_id,
+                            tenant_id=scope.tenant_id,
+                            branch_ids=sorted(scope.branch_ids),
+                            events=prev_trace,
+                        )
                     self._audit_trail.append_event(
                         conn,
                         run_id=run_id,
@@ -508,6 +538,8 @@ class ApprovalManager:
         )
 
     def _resolve_current_approver(self, approver: Principal) -> Principal:
+        from dataguard.identity.session import AuthenticationError
+
         try:
             current = self._session_manager.resolve_current_principal(approver.user_id)
         except AuthenticationError as exc:

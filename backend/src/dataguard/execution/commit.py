@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from dataguard.core.base import VersionStamp, sha256_canonical, utc_now
+from dataguard.audit.trail import AuditTrailService
+from dataguard.core.base import ServiceNotReadyError, VersionStamp, sha256_canonical, utc_now
 from dataguard.core.execution import (
     ApprovalDecision,
     ApprovalPackage,
@@ -226,7 +227,10 @@ class CommitController:
         self._policy_service = policy_service
         self._session_manager = session_manager
         self._clock = clock
-        self._audit_trail = audit_trail
+        self._audit_trail = audit_trail or AuditTrailService(
+            self._db_path,
+            settings=self._settings,
+        )
 
     def _get_policy_service(self) -> PolicyService:
         if self._policy_service is None:
@@ -520,6 +524,10 @@ class CommitController:
                     scope,
                     simulated_at=package.simulated_at,
                 )
+            except ServiceNotReadyError:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_domain_commit")
+                conn.execute("RELEASE SAVEPOINT sp_domain_commit")
+                raise
             except Exception as exc:
                 conn.execute("ROLLBACK TO SAVEPOINT sp_domain_commit")
                 conn.execute("RELEASE SAVEPOINT sp_domain_commit")
@@ -844,6 +852,7 @@ class DefaultExecutionService:
         audit_trail: Any | None = None,
     ) -> None:
         self._settings = settings or load_settings()
+        shared_audit = audit_trail or AuditTrailService(db_path, settings=self._settings)
         self._approval_manager = ApprovalManager(
             db_path=db_path,
             settings=self._settings,
@@ -851,7 +860,7 @@ class DefaultExecutionService:
             session_manager=session_manager,
             approval_ttl_minutes=approval_ttl_minutes,
             clock=clock,
-            audit_trail=audit_trail,
+            audit_trail=shared_audit,
         )
         self._commit_controller = CommitController(
             db_path,
@@ -860,7 +869,7 @@ class DefaultExecutionService:
             policy_service=policy_service,
             session_manager=session_manager,
             clock=clock,
-            audit_trail=audit_trail,
+            audit_trail=shared_audit,
         )
 
     @property

@@ -85,7 +85,10 @@ def test_workflow_migration_idempotent_and_health_reports_session_ready(tmp_path
 
     by_path = {ep["path"]: ep for ep in body["endpoints"]}
     assert by_path["POST /api/v1/session"]["status"] == "ready"
-    assert by_path["POST /api/v1/runs/{run_id}/decision"]["status"] == "not_implemented"
+    assert by_path["POST /api/v1/runs/{run_id}/decision"]["status"] == "ready"
+    assert by_path["POST /api/v1/runs/{run_id}/commit"]["status"] == "ready"
+    assert by_path["GET /api/v1/runs/{run_id}/audit"]["status"] == "ready"
+    assert by_path["POST /api/v1/rules/validate"]["status"] == "not_implemented"
 
 
 def test_workflow_immutability_triggers_block_update_and_delete(tmp_path: Path) -> None:

@@ -107,24 +107,10 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
             "/api/v1/runs/RUN-1/matches/confirm",
             {"json": {"candidate_id": "C1", "decision": "confirm", "expected_version": 1}},
         ),
-        (
-            "POST",
-            "/api/v1/runs/RUN-1/decision",
-            {"json": {"package_hash": "hash-1", "approved": True, "reason": "ok"}},
-        ),
-        (
-            "POST",
-            "/api/v1/runs/RUN-1/commit",
-            {
-                "json": {"package_hash": "hash-1"},
-                "headers": {"Idempotency-Key": "idem-commit-1"},
-            },
-        ),
         ("POST", "/api/v1/runs/RUN-1/retry", {}),
         ("GET", "/api/v1/runs/RUN-1/trace", {}),
         ("GET", "/api/v1/runs/RUN-1/plans/1/diff", {}),
         ("GET", "/api/v1/runs/RUN-1/report?format=json", {}),
-        ("GET", "/api/v1/runs/RUN-1/audit", {}),
     ]
 
     for method, url, kwargs in cases:
