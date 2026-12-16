@@ -491,10 +491,13 @@ def test_all_seven_runtime_enforcement_hooks_block_protected_writes_and_bad_fiel
     scope = _scope_a()
     policy = svc.compile_effective_policy(principal, scope)
 
-    # compare_policy S1 conservative fail-closed behavior
+    # compare_policy proves valid restriction via Z3 SMT (UNSAT)
     assert svc.compare_policy(policy, policy).status == SmtStatus.UNSAT
-    diff_pol = PolicyCompiler(load_settings()).restrict_policy(policy, branch_ids=["A"])
-    assert svc.compare_policy(policy, diff_pol).status == SmtStatus.UNKNOWN
+    diff_pol = PolicyCompiler(load_settings()).restrict_policy(
+        policy,
+        allowed_tools={"search_orders"},
+    )
+    assert svc.compare_policy(policy, diff_pol).status == SmtStatus.UNSAT
 
     # 1. BEFORE_READ
     assert (
