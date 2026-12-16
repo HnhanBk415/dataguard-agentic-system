@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import random
 import sqlite3
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -32,6 +34,34 @@ if TYPE_CHECKING:
     from dataguard.identity.session import SessionManager
 
 DEFAULT_APPROVAL_TTL_MINUTES = 60
+
+
+def acquire_immediate_connection(
+    db_path: Path,
+    *,
+    max_wait_seconds: float = 10.0,
+) -> sqlite3.Connection:
+    """Open writable SQLite connection and acquire an exclusive BEGIN IMMEDIATE lock."""
+    deadline = time.monotonic() + max_wait_seconds
+    while True:
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = get_connection(db_path)
+            if conn.in_transaction:
+                conn.rollback()
+            conn.execute("BEGIN IMMEDIATE")
+            return conn
+        except sqlite3.OperationalError as exc:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            msg = str(exc).lower()
+            if ("locked" in msg or "busy" in msg) and time.monotonic() < deadline:
+                time.sleep(0.015 + random.uniform(0.0, 0.035))
+                continue
+            raise
 
 
 class ExecutionError(RuntimeError):
@@ -260,9 +290,8 @@ class ApprovalManager:
         expires_at = created_at + timedelta(minutes=self._approval_ttl_minutes)
         simulated_at = _normalize_ts(simulation.simulated_at)
 
-        conn = get_connection(self._db_path)
+        conn = acquire_immediate_connection(self._db_path)
         try:
-            conn.execute("BEGIN IMMEDIATE")
             try:
                 identity_info = get_db_identity(conn)
                 db_id = str(identity_info.get("db_id", "uninitialized"))
@@ -570,9 +599,8 @@ class ApprovalManager:
         if not self._db_path.exists():
             raise ExecutionNotFoundError("Run not found or outside authorized scope.")
 
-        conn = get_connection(self._db_path)
+        conn = acquire_immediate_connection(self._db_path)
         try:
-            conn.execute("BEGIN IMMEDIATE")
             try:
                 # 1. Lookup run and enforce strict 404 non-leakage on tenant/branch scope
                 run_row = conn.execute(

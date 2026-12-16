@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import random
 import sqlite3
-import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +27,6 @@ from dataguard.core.policy_model import EnforcementEvent, Principal, TaskScope
 from dataguard.core.settings import AppSettings, load_settings
 from dataguard.core.simulation import RowChange, SimulationResult
 from dataguard.core.violation import Violation, ViolationCode, ViolationStage
-from dataguard.db.connection import get_connection
 from dataguard.execution.approval import (
     DEFAULT_APPROVAL_TTL_MINUTES,
     ApprovalManager,
@@ -38,6 +35,7 @@ from dataguard.execution.approval import (
     ExecutionNotFoundError,
     ExecutionValidationError,
     _as_utc,
+    acquire_immediate_connection,
     compute_diff_hash,
 )
 from dataguard.execution.revalidate import revalidate_before_commit
@@ -76,34 +74,6 @@ class ExecutionRollbackError(ExecutionConflictError):
         super().__init__(message)
         self.status = RunStatus.ROLLED_BACK
         self.violations: list[Violation] = list(violations or [])
-
-
-def _acquire_immediate_connection(
-    db_path: Path,
-    *,
-    max_wait_seconds: float = 10.0,
-) -> sqlite3.Connection:
-    """Open writable SQLite connection and acquire an exclusive BEGIN IMMEDIATE lock."""
-    deadline = time.monotonic() + max_wait_seconds
-    while True:
-        conn: sqlite3.Connection | None = None
-        try:
-            conn = get_connection(db_path)
-            if conn.in_transaction:
-                conn.rollback()
-            conn.execute("BEGIN IMMEDIATE")
-            return conn
-        except sqlite3.OperationalError as exc:
-            if conn is not None:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
-            msg = str(exc).lower()
-            if ("locked" in msg or "busy" in msg) and time.monotonic() < deadline:
-                time.sleep(0.015 + random.uniform(0.0, 0.035))
-                continue
-            raise
 
 
 def _append_audit_event(
@@ -264,7 +234,7 @@ class CommitController:
         policy_service = self._get_policy_service()
         session_manager = self._get_session_manager()
 
-        conn = _acquire_immediate_connection(self._db_path)
+        conn = acquire_immediate_connection(self._db_path)
         try:
             # 1. Check run existence and caller scope (404 non-leakage on out-of-scope runs)
             run_row = conn.execute(
