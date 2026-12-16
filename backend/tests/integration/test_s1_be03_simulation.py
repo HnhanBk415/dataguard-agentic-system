@@ -190,7 +190,7 @@ def test_s1_real_be1_be2_be3_be4_happy_path_and_negative_paths(tmp_path: Path) -
     assert denied_outcome.diff == []
     assert any(v.code == ViolationCode.BRANCH_OUT_OF_SCOPE for v in denied_outcome.violations)
 
-    # 3. Wrong evidence pair (passes BE2 presence check, caught by BE3 business verifier)
+    # 3. Wrong evidence pair (caught by BE2 provenance guard or BE3 business verifier)
     wrong_ev_plan = Plan(
         plan_id="PLAN-INT-WRONGEV",
         task_id=scope_a.task_id,
@@ -211,7 +211,35 @@ def test_s1_real_be1_be2_be3_be4_happy_path_and_negative_paths(tmp_path: Path) -
     )
     assert sim_fail_outcome.status == RunStatus.NEEDS_REVIEW
     assert sim_fail_outcome.diff == []
-    assert any(v.code == ViolationCode.INELIGIBLE_EVIDENCE for v in sim_fail_outcome.violations)
+    assert any(
+        v.code in {ViolationCode.INELIGIBLE_EVIDENCE, ViolationCode.PROVENANCE_VIOLATION}
+        for v in sim_fail_outcome.violations
+    )
+
+    # 4. Policy-valid action that violates BE3 business rule (Paid without allocation)
+    paid_without_alloc_plan = Plan(
+        plan_id="PLAN-INT-UNPAID",
+        task_id=scope_a.task_id,
+        goal_refs=["G-A-800K"],
+        source="controlled_fault_fixture",
+        actions=[
+            Action(
+                action_id="premature_paid",
+                tool=WriteToolName.UPDATE_PAYMENT_STATUS.value,
+                kind=ActionKind.WRITE,
+                args={"order_id": "A101", "status": "Paid"},
+                evidence_ids=["EV-P100-A101"],
+            )
+        ],
+    )
+    biz_fail_outcome = harness.prepare_plan(
+        principal_a, scope_a, paid_without_alloc_plan, simulated_at=FIXED_TIME
+    )
+    assert biz_fail_outcome.status == RunStatus.NEEDS_REVIEW
+    assert biz_fail_outcome.diff == []
+    assert any(
+        v.code == ViolationCode.INVALID_STATUS_TRANSITION for v in biz_fail_outcome.violations
+    )
 
     # Operational DB file must never be mutated by any prepare/simulation run
     assert file_sha256(db_path) == db_hash_before
