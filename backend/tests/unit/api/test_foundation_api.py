@@ -122,7 +122,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
         ),
         ("POST", "/api/v1/runs/RUN-1/retry", {}),
         ("GET", "/api/v1/runs/RUN-1/trace", {}),
-        ("GET", "/api/v1/runs/RUN-1/plans/1/diff", {}),
         ("GET", "/api/v1/runs/RUN-1/report?format=json", {}),
         ("GET", "/api/v1/runs/RUN-1/audit", {}),
     ]
