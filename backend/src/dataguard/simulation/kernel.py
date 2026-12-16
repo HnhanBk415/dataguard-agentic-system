@@ -223,7 +223,9 @@ def execute_plan(
                 scope,
                 {
                     "action": action.model_dump(mode="json"),
+                    "action_id": action.action_id,
                     "footprint": footprints[action.action_id].model_dump(mode="json"),
+                    "conn": conn,
                 },
             )
             if not hook_decision.allowed:
@@ -349,6 +351,7 @@ def execute_plan(
                 scope,
                 {
                     "action": action.model_dump(mode="json"),
+                    "action_id": action.action_id,
                     "row_changes": [c.model_dump(mode="json") for c in action_changes],
                 },
             )
@@ -426,6 +429,7 @@ def execute_plan(
             principal,
             scope,
             {
+                "plan": plan.model_dump(mode="json"),
                 "plan_id": plan.plan_id,
                 "revision": plan.revision,
                 "diff_count": len(net_diff),
