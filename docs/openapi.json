@@ -4159,6 +4159,7 @@
     },
     "/api/v1/session": {
       "post": {
+        "description": "Authenticate a local demo account and issue an expiring HMAC-signed Bearer token.",
         "operationId": "create_session_api_v1_session_post",
         "requestBody": {
           "content": {

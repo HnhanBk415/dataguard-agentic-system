@@ -58,7 +58,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
     client = TestClient(create_app(settings))
 
     cases = [
-        ("POST", "/api/v1/session", {"json": {"username": "accountant_a", "password": "x"}}),
         ("GET", "/api/v1/imports/IMP-1", {}),
         ("GET", "/api/v1/imports/IMP-1/schema", {}),
         (

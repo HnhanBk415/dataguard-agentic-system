@@ -19,9 +19,12 @@ def test_domain_migrations_idempotent_and_fk_enforced(tmp_path: Path) -> None:
     conn = get_connection(db_file)
     try:
         applied_first = apply_migrations(conn)
-        assert applied_first == ["domain/0001_initial_domain.sql"]
+        assert applied_first == [
+            "domain/0001_initial_domain.sql",
+            "workflow/0001_initial_workflow.sql",
+        ]
         assert apply_migrations(conn) == []
-        assert len(list_applied_migrations(conn)) == 1
+        assert len(list_applied_migrations(conn)) == 2
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         conn.close()
