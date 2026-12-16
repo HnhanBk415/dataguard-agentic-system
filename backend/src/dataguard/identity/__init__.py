@@ -1,1 +1,17 @@
-"""Trusted Principal: demo accounts, session tokens, roles and branch scope."""
+"""Trusted Principal: demo accounts, expiring HMAC session tokens, and authority checks."""
+
+from .session import (
+    AuthenticationError,
+    AuthorizationError,
+    DemoAccountRecord,
+    DemoAccountsConfig,
+    SessionManager,
+)
+
+__all__ = [
+    "AuthenticationError",
+    "AuthorizationError",
+    "DemoAccountRecord",
+    "DemoAccountsConfig",
+    "SessionManager",
+]

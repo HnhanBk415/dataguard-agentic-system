@@ -24,7 +24,7 @@ def _ep(path: str, owner: str, sprint: str, status: str = "not_implemented") -> 
 
 ENDPOINT_READINESS_MATRIX: list[EndpointReadiness] = [
     _ep("GET /api/v1/health", "BE1/BE4", "S1 BE-01A", "ready"),
-    _ep("POST /api/v1/session", "BE2", "S1 BE-02"),
+    _ep("POST /api/v1/session", "BE2", "S1 BE-02", "ready"),
     _ep("POST /api/v1/imports", "BE1", "S1 BE-01B"),
     _ep("GET /api/v1/imports/{import_id}", "BE1", "S1 BE-01B"),
     _ep("GET /api/v1/imports/{import_id}/schema", "BE1", "S1 BE-01B"),
