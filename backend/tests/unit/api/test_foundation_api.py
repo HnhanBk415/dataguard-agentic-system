@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from dataguard.api.app import create_app
@@ -158,6 +159,12 @@ def test_cors_allows_configured_origin_and_blocks_unknown_origin(tmp_path: Path)
         },
     )
     assert blocked.headers.get("access-control-allow-origin") is None
+
+
+def test_env_cors_origins_override_preview_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    origin = "https://workspace.example.com"
+    monkeypatch.setenv("DATAGUARD_CORS_ORIGINS", json.dumps([origin]))
+    assert load_settings().cors_origins == [origin]
 
 
 def _normalize_uploadfile_schema(node: object) -> object:

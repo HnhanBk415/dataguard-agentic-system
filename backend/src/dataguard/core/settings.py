@@ -35,7 +35,12 @@ class AppSettings(BaseSettings):
     api_port: int = 8000
     api_prefix: str = "/api/v1"
     cors_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+        default_factory=lambda: [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:4173",
+            "http://127.0.0.1:4173",
+        ]
     )
     timezone: str = "Asia/Ho_Chi_Minh"
 
@@ -96,7 +101,7 @@ def load_settings(**overrides: Any) -> AppSettings:
 
     if "timezone" in app_cfg and "timezone" not in overrides:
         merged["timezone"] = app_cfg["timezone"]
-    if "cors_origins" in app_cfg and "cors_origins" not in overrides:
+    if "cors_origins" in app_cfg and "cors_origins" not in base.model_fields_set:
         merged["cors_origins"] = app_cfg["cors_origins"]
     if "provider" in llm_cfg and "llm_provider" not in overrides:
         merged["llm_provider"] = llm_cfg["provider"]
