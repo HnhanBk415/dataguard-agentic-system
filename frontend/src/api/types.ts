@@ -71,10 +71,12 @@ export interface SessionLoginResponse {
   user: SessionUserInfo;
 }
 
+export type ImportSourceType = "csv" | "xlsx" | "sqlite";
+
 export interface ImportUploadResponse {
   import_id: string;
   filename: string;
-  source_type: "csv" | "xlsx" | "sqlite";
+  source_type: ImportSourceType;
   file_sha256: string;
   row_count: number;
   mapping_status: "pending" | "confirmed" | "rejected";
@@ -84,7 +86,7 @@ export interface ImportUploadResponse {
 export interface ImportMetadataResponse {
   import_id: string;
   tenant_id: string;
-  source_type: "csv" | "xlsx" | "sqlite";
+  source_type: ImportSourceType;
   filename: string;
   file_sha256: string;
   schema_variant: string;
