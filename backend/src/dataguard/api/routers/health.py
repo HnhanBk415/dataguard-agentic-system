@@ -25,10 +25,10 @@ def _ep(path: str, owner: str, sprint: str, status: str = "not_implemented") -> 
 ENDPOINT_READINESS_MATRIX: list[EndpointReadiness] = [
     _ep("GET /api/v1/health", "BE1/BE4", "S1 BE-01A", "ready"),
     _ep("POST /api/v1/session", "BE2", "S1 BE-02", "ready"),
-    _ep("POST /api/v1/imports", "BE1", "S1 BE-01B"),
-    _ep("GET /api/v1/imports/{import_id}", "BE1", "S1 BE-01B"),
-    _ep("GET /api/v1/imports/{import_id}/schema", "BE1", "S1 BE-01B"),
-    _ep("PUT /api/v1/imports/{import_id}/mapping", "BE1", "S1 BE-01B"),
+    _ep("POST /api/v1/imports", "BE1", "S1 BE-01B", "ready"),
+    _ep("GET /api/v1/imports/{import_id}", "BE1", "S1 BE-01B", "ready"),
+    _ep("GET /api/v1/imports/{import_id}/schema", "BE1", "S1 BE-01B", "ready"),
+    _ep("PUT /api/v1/imports/{import_id}/mapping", "BE1", "S1 BE-01B", "ready"),
     _ep("POST /api/v1/rules/validate", "BE2", "S3 BE-10"),
     _ep("POST /api/v1/runs", "BE4", "S2 BE-08"),
     _ep("GET /api/v1/runs/{run_id}", "BE4", "S2 BE-08"),
@@ -39,7 +39,7 @@ ENDPOINT_READINESS_MATRIX: list[EndpointReadiness] = [
     _ep("POST /api/v1/runs/{run_id}/commit", "BE2", "S2 BE-06"),
     _ep("POST /api/v1/runs/{run_id}/retry", "BE4", "S3 BE-12"),
     _ep("GET /api/v1/runs/{run_id}/trace", "BE4", "S3 BE-12"),
-    _ep("GET /api/v1/runs/{run_id}/plans/{rev}/diff", "BE3", "S2 BE-07"),
+    _ep("GET /api/v1/runs/{run_id}/plans/{rev}/diff", "BE3", "S2 BE-07", "ready"),
     _ep("GET /api/v1/runs/{run_id}/report", "BE1", "S2 BE-05"),
     _ep("GET /api/v1/runs/{run_id}/audit", "BE2", "S2 BE-06"),
 ]

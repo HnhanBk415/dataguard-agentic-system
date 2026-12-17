@@ -188,3 +188,69 @@ def test_dataset_variants_load_and_match_mapping_headers(variant: str) -> None:
         assert hashlib.sha256((datasets / relative).read_bytes()).hexdigest() == before
         assert source.row_count > 0
         assert set(spec["columns"].values()) <= set(source.tables[0].columns)
+
+
+def test_xlsx_expanded_size_and_entry_count_are_capped() -> None:
+    data = _xlsx({"S": [["a"], ["1"]]})
+    assert _code(data, "xlsx", limits=LoaderLimits(max_uncompressed_bytes=500)) == (
+        LoadErrorCode.FILE_TOO_LARGE
+    )
+    assert _code(data, "xlsx", limits=LoaderLimits(max_zip_entries=2)) == (
+        LoadErrorCode.FILE_TOO_LARGE
+    )
+
+
+def test_xlsx_warnings_cover_hidden_merged_formula_and_margins() -> None:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Data"
+    sheet.append([None, "order_id", "amount", "total"])
+    sheet.append([None, "secret-A101", 250000, "=C2*2"])
+    sheet.append([None, "A102", 200000, 400000])
+    sheet.merge_cells("B3:B3")
+    sheet.merge_cells("C4:D4")
+    hidden = book.create_sheet("Old")
+    hidden.append(["x"])
+    hidden.append(["1"])
+    hidden.sheet_state = "hidden"
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    source = load_source(buffer.getvalue(), "xlsx")
+    assert source.warnings == (
+        "sheet 'Data': 2 merged range(s); only the first cell keeps a value",
+        "sheet 'Data': 1 formula cell(s) without a saved value read as blank",
+        "sheet 'Old' is hidden; it was still read",
+        "table 'Data': 1 empty column(s) ignored",
+        "table 'Data': 1 blank row(s) skipped",
+    )
+    assert source.tables[0].rows[0].values["total"] == ""
+    assert not any("secret" in w or "250000" in w for w in source.warnings)
+
+
+def test_csv_warns_about_ignored_columns_and_blank_rows() -> None:
+    source = load_source(b"a,b,\n1,2,\n\n3,4,\n", "csv")
+    assert source.warnings == (
+        "file: 1 empty column(s) ignored",
+        "file: 1 blank row(s) skipped",
+    )
+    assert load_source(b"a,b\n1,2\n", "csv").warnings == ()
+
+
+def test_sqlite_without_rowid_uses_primary_key(tmp_path: Path) -> None:
+    data = _sqlite(
+        tmp_path,
+        "CREATE TABLE alloc (stl TEXT, ord TEXT, amount INTEGER, PRIMARY KEY (stl, ord))"
+        " WITHOUT ROWID",
+        "INSERT INTO alloc VALUES ('BK-2', 'M102', 200000), ('BK-1', 'M101', 250000)",
+        "CREATE TABLE refs (code TEXT PRIMARY KEY, note TEXT) WITHOUT ROWID",
+        "INSERT INTO refs VALUES ('R1', 'x')",
+    )
+    source = load_source(data, "sqlite")
+    alloc, refs = source.tables
+    assert alloc.columns == ("stl", "ord", "amount")
+    assert [(r.row_number, r.record_pk, r.values["amount"]) for r in alloc.rows] == [
+        (1, '["BK-1", "M101"]', "250000"),
+        (2, '["BK-2", "M102"]', "200000"),
+    ]
+    assert [(r.record_pk, r.values) for r in refs.rows] == [("R1", {"code": "R1", "note": "x"})]

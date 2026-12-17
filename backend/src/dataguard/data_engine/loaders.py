@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import sqlite3
 import unicodedata
 import zipfile
@@ -59,13 +60,16 @@ class LoaderLimits:
     max_bytes: int = 20 * 1024 * 1024
     max_rows: int = 200_000
     max_columns: int = 200
+    # XLSX is a zip: cap what it expands to, not only the upload size (zip-bomb guard).
+    max_uncompressed_bytes: int = 100 * 1024 * 1024
+    max_zip_entries: int = 2_000
 
 
 @dataclass(frozen=True, slots=True)
 class RawRow:
     row_number: int  # 1-based row in the sheet/file (header row included); ordinal for SQLite
     values: dict[str, str]
-    record_pk: str | None = None  # SQLite rowid
+    record_pk: str | None = None  # SQLite rowid, or primary key for WITHOUT ROWID tables
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ class LoadedTable:
     columns: tuple[str, ...]
     rows: tuple[RawRow, ...]
     skipped_blank_rows: tuple[int, ...] = ()
+    dropped_columns: int = 0  # columns empty in the header and every row
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,8 @@ class LoadedSource:
     tables: tuple[LoadedTable, ...]
     encoding: str | None = None
     delimiter: str | None = None
+    # Non-fatal findings for the uploader. Never contain cell values.
+    warnings: tuple[str, ...] = ()
 
     @property
     def row_count(self) -> int:
@@ -128,14 +135,36 @@ def load_source(
     if source_type == "csv":
         text, encoding = _decode(data)
         table, sep = _load_csv(text, header_row, delimiter, limits)
-        return LoadedSource("csv", digest, len(data), (table,), encoding, sep)
-    loader = _load_xlsx if source_type == "xlsx" else _load_sqlite
-    tables = loader(data, header_row, limits)
+        return LoadedSource(
+            "csv", digest, len(data), (table,), encoding, sep, _table_warnings((table,))
+        )
+    notes: list[str] = []
+    if source_type == "xlsx":
+        tables = _load_xlsx(data, header_row, limits, notes)
+    else:
+        tables = _load_sqlite(data, header_row, limits)
     if not tables:
         raise SourceLoadError(LoadErrorCode.EMPTY_SOURCE, "no table with a header row")
     if sum(len(t.rows) for t in tables) > limits.max_rows:
         raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, f"limit is {limits.max_rows} rows")
-    return LoadedSource(source_type, digest, len(data), tables)
+    warnings = (*notes, *_table_warnings(tables))
+    return LoadedSource(source_type, digest, len(data), tables, warnings=warnings)
+
+
+def _where(table: LoadedTable) -> str:
+    return f"table {table.name!r}" if table.name is not None else "file"
+
+
+def _table_warnings(tables: tuple[LoadedTable, ...]) -> tuple[str, ...]:
+    warnings = []
+    for table in tables:
+        if table.dropped_columns:
+            warnings.append(f"{_where(table)}: {table.dropped_columns} empty column(s) ignored")
+        if table.skipped_blank_rows:
+            warnings.append(
+                f"{_where(table)}: {len(table.skipped_blank_rows)} blank row(s) skipped"
+            )
+    return tuple(warnings)
 
 
 def _check_magic(data: bytes, source_type: SourceType) -> None:
@@ -187,25 +216,61 @@ def _load_csv(
     return _build_table(None, grid, header_row, limits, check_width=True), sep
 
 
-def _load_xlsx(data: bytes, header_row: int, limits: LoaderLimits) -> tuple[LoadedTable, ...]:
+def _check_zip(data: bytes, limits: LoaderLimits) -> None:
+    # zipfile stops reading an entry at its declared size, so the declared sizes bound
+    # what openpyxl can inflate.
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+        raise SourceLoadError(LoadErrorCode.MALFORMED, "unreadable xlsx workbook") from exc
+    if len(entries) > limits.max_zip_entries:
+        raise SourceLoadError(LoadErrorCode.FILE_TOO_LARGE, "too many parts in xlsx workbook")
+    if sum(entry.file_size for entry in entries) > limits.max_uncompressed_bytes:
+        raise SourceLoadError(
+            LoadErrorCode.FILE_TOO_LARGE,
+            f"uncompressed workbook exceeds {limits.max_uncompressed_bytes} bytes",
+        )
+
+
+def _load_xlsx(
+    data: bytes, header_row: int, limits: LoaderLimits, notes: list[str]
+) -> tuple[LoadedTable, ...]:
     from openpyxl import load_workbook  # heavy import, only when an xlsx arrives
 
+    _check_zip(data, limits)
     try:
         book = load_workbook(io.BytesIO(data), data_only=True)
+        formulas = load_workbook(io.BytesIO(data), data_only=False)
     except (zipfile.BadZipFile, KeyError, OSError, ValueError) as exc:
         raise SourceLoadError(LoadErrorCode.MALFORMED, "unreadable xlsx workbook") from exc
     tables = []
-    for sheet in book.worksheets:
+    for sheet, source in zip(book.worksheets, formulas.worksheets, strict=True):
+        where = f"sheet {sheet.title!r}"
         if sheet.max_column > limits.max_columns:
             raise SourceLoadError(LoadErrorCode.TOO_MANY_COLUMNS, "too wide", table=sheet.title)
         if sheet.max_row > limits.max_rows + header_row:
             raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, "too long", table=sheet.title)
-        grid = [
-            [_cell_text(v, sheet.title, n) for v in values]
-            for n, values in enumerate(sheet.iter_rows(values_only=True), start=1)
-        ]
-        if any(any(c.strip() for c in r) for r in grid):  # skip fully empty sheets
-            tables.append(_build_table(sheet.title, grid, header_row, limits, check_width=False))
+        grid, uncached = [], 0
+        rows = zip(
+            sheet.iter_rows(values_only=True), source.iter_rows(values_only=True), strict=True
+        )
+        for n, (values, raw) in enumerate(rows, start=1):
+            grid.append([_cell_text(v, sheet.title, n) for v in values])
+            uncached += sum(
+                v is None and isinstance(f, str) and f.startswith("=")
+                for v, f in zip(values, raw, strict=False)
+            )
+        if not any(any(c.strip() for c in r) for r in grid):  # skip fully empty sheets
+            continue
+        if sheet.sheet_state != "visible":
+            notes.append(f"{where} is hidden; it was still read")
+        if sheet.merged_cells.ranges:
+            count = len(sheet.merged_cells.ranges)
+            notes.append(f"{where}: {count} merged range(s); only the first cell keeps a value")
+        if uncached:
+            notes.append(f"{where}: {uncached} formula cell(s) without a saved value read as blank")
+        tables.append(_build_table(sheet.title, grid, header_row, limits, check_width=False))
     return tuple(tables)
 
 
@@ -216,26 +281,50 @@ def _load_sqlite(data: bytes, _header_row: int, limits: LoaderLimits) -> tuple[L
             conn.deserialize(data)  # in-memory copy: the uploaded bytes are never written
             conn.execute("PRAGMA query_only = ON")
             conn.execute("PRAGMA trusted_schema = OFF")
-            names = [r[0] for r in conn.execute(
-                "SELECT name FROM sqlite_schema WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            )]
-            for name in names:
-                quoted = '"' + name.replace('"', '""') + '"'
-                cursor = conn.execute(f"SELECT rowid, * FROM {quoted} ORDER BY rowid")
-                columns = _clean_headers([d[0] for d in cursor.description[1:]], name, 1)
+            for name, without_rowid in _sqlite_tables(conn):
+                quoted = _quote(name)
+                if without_rowid:  # no rowid: key and order rows by the declared primary key
+                    key = [_quote(c) for c in _primary_key(conn, quoted)]
+                    sql = f"SELECT {', '.join(key)}, * FROM {quoted} ORDER BY {', '.join(key)}"
+                else:
+                    key = ["rowid"]
+                    sql = f"SELECT rowid, * FROM {quoted} ORDER BY rowid"
+                cursor = conn.execute(sql)
+                width = len(key)
+                columns = _clean_headers([d[0] for d in cursor.description[width:]], name, 1)
                 if len(columns) > limits.max_columns:
                     raise SourceLoadError(LoadErrorCode.TOO_MANY_COLUMNS, "too wide", table=name)
                 rows = []
-                for n, (rowid, *values) in enumerate(cursor, start=1):
+                for n, raw in enumerate(cursor, start=1):
                     if n > limits.max_rows:
                         raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, "too long", table=name)
-                    texts = [_cell_text(v, name, n) for v in values]
-                    rows.append(RawRow(n, dict(zip(columns, texts, strict=True)), str(rowid)))
+                    texts = [_cell_text(v, name, n) for v in raw[width:]]
+                    pk = [_cell_text(v, name, n) for v in raw[:width]]
+                    record_pk = pk[0] if width == 1 else json.dumps(pk, ensure_ascii=False)
+                    rows.append(RawRow(n, dict(zip(columns, texts, strict=True)), record_pk))
                 tables.append(LoadedTable(name, columns, tuple(rows)))
         except sqlite3.DatabaseError as exc:
             raise SourceLoadError(LoadErrorCode.MALFORMED, "unreadable sqlite database") from exc
     return tuple(tables)
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _sqlite_tables(conn: sqlite3.Connection) -> list[tuple[str, bool]]:
+    """User tables in name order, flagged when declared WITHOUT ROWID."""
+    listed = conn.execute("PRAGMA main.table_list").fetchall()
+    return sorted(
+        (name, bool(wr))
+        for _schema, name, kind, _ncol, wr, _strict in listed
+        if kind == "table" and not name.startswith("sqlite_")
+    )
+
+
+def _primary_key(conn: sqlite3.Connection, quoted: str) -> list[str]:
+    info = conn.execute(f"PRAGMA table_info({quoted})").fetchall()
+    return [row[1] for row in sorted((r for r in info if r[5]), key=lambda r: r[5])]
 
 
 def _cell_text(value: Any, table: str | None, row: int) -> str:
@@ -294,6 +383,7 @@ def _build_table(
     used = [i for i in range(width) if any(i < len(r) and r[i].strip() for r in body)]
     if len(used) > limits.max_columns:
         raise SourceLoadError(LoadErrorCode.TOO_MANY_COLUMNS, f"limit is {limits.max_columns}")
+    dropped = sum(1 for i in range(width) if i not in used)
     columns = _clean_headers([body[0][i] for i in used], name, header_row)
     rows, blanks = [], []
     for number, cells in enumerate(body[1:], start=header_row + 1):
@@ -304,4 +394,4 @@ def _build_table(
         rows.append(RawRow(number, dict(zip(columns, picked, strict=True))))
     if len(rows) > limits.max_rows:
         raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, f"limit is {limits.max_rows} rows")
-    return LoadedTable(name, columns, tuple(rows), tuple(blanks))
+    return LoadedTable(name, columns, tuple(rows), tuple(blanks), dropped)
