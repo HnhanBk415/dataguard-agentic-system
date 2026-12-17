@@ -1,0 +1,7 @@
+provider_id,provider_txn_id,branch_scope,amount_vnd,currency,status,occurred_at,reference_note
+VCB,TXN-EDGE-01,A,120000,VND,Confirmed,2026-12-10T09:30:00+07:00,Coc truoc don D101
+VCB,TXN-EDGE-02,A,90000,VND,Confirmed,2026-12-10T11:00:00+07:00,Chuyen khoan khong ghi ma
+VCB,TXN-EDGE-03,A,150000,VND,Reversed,2026-12-10T11:30:00+07:00,Payment for order D104
+VCB,TXN-EDGE-04,B,600000,VND,Confirmed,2026-12-10T12:30:00+07:00,Batch D105 D106
+VCB,TXN-EDGE-05,A,100000,VND,Confirmed,2026-12-10T13:05:00+07:00,Payment for order D107
+VCB,TXN-EDGE-06,A,100000,VND,Confirmed,2026-12-10T13:08:00+07:00,Payment for order D107

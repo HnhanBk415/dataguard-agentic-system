@@ -577,7 +577,40 @@ def revalidate_before_commit(
     violations.extend(ev_violations)
 
     # 4. Read dependencies & phantom row / fingerprint check
+    be3_deps: list[ReadDependency] = []
+    other_deps: list[ReadDependency] = []
     for dep in simulation.read_dependencies:
+        if dep.predicate_key == "system_state:global_version" or ":tenant=" in dep.predicate_key:
+            be3_deps.append(dep)
+        else:
+            other_deps.append(dep)
+
+    if be3_deps:
+        try:
+            from dataguard.simulation.diff import revalidate_read_dependencies
+        except ImportError:
+            other_deps.extend(be3_deps)
+            be3_deps = []
+        else:
+            report = revalidate_read_dependencies(
+                conn,
+                scope.tenant_id,
+                scope,
+                simulation.resource_footprints,
+                be3_deps,
+                expected_data_version=None,
+            )
+            for item in report.items:
+                reasons.append(item.detail)
+                violations.append(
+                    _drift_violation(
+                        rule_id=f"drift-{item.kind.lower().replace('_', '-')}",
+                        detail=item.detail,
+                        resource_keys=[f"{item.table}:{item.predicate_key}"],
+                    )
+                )
+
+    for dep in other_deps:
         try:
             current_count, current_ids, current_fp = compute_read_dependency_fingerprint(conn, dep)
         except ValueError as exc:

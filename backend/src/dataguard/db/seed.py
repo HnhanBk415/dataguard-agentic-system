@@ -5,12 +5,34 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from dataguard.core.base import utc_now
+import yaml
+
+from dataguard.api.schemas import ConfirmMappingRequest
+from dataguard.core.base import canonical_json, utc_now
+from dataguard.core.evidence import SourceLocator
+from dataguard.data_engine.loaders import load_source_file
+from dataguard.data_engine.mapping import validate_mapping
+from dataguard.data_engine.mapping_store import record_import_schema
+from dataguard.data_engine.normalize import deduplicate_payments, normalize_row
 from dataguard.db.connection import get_connection
 from dataguard.db.migrations import apply_migrations
+from dataguard.evidence.graph import RecordNode, provenance_edges, record_edges
+from dataguard.evidence.registry import build_evidence, evidence_lookup, record_evidence
+from dataguard.reconciliation.matcher import (
+    MatchKind,
+    OrderFact,
+    PaymentFact,
+    SettlementFact,
+    match_records,
+    order_fact,
+    payment_fact,
+    settlement_fact,
+)
 
 DEMO_TENANT_ID = "coffee-001"
 DEMO_SEED_TIMESTAMP = "2026-12-09T17:00:00+00:00"
@@ -45,6 +67,221 @@ def _ensure_safe_reset_path(db_path: Path, allowed_root: Path | None) -> None:
             ) from exc
 
 
+def _seed_mapping_history(
+    conn: sqlite3.Connection,
+    dataset: Path,
+    hashes: dict[str, str],
+    sources: dict[str, list[dict[str, str]]],
+) -> int:
+    """Restore only the original demo confirmations with matching bytes and no history."""
+    config = yaml.safe_load((dataset / "mapping.yaml").read_text(encoding="utf-8"))
+    if config["status"] != "confirmed":
+        raise ValueError("expected confirmed seed fixture")
+    missing = conn.execute(
+        "SELECT i.* FROM imports i WHERE tenant_id=? AND schema_variant=? AND "
+        "mapping_version=1 AND mapping_status='confirmed' AND uploaded_by='admin_coffee' "
+        "AND created_at=? AND NOT EXISTS "
+        "(SELECT 1 FROM mapping_versions WHERE import_id=i.import_id)"
+        " AND NOT EXISTS (SELECT 1 FROM import_schemas WHERE import_id=i.import_id)",
+        (DEMO_TENANT_ID, config["schema_variant"], DEMO_SEED_TIMESTAMP),
+    ).fetchall()
+    restored = 0
+    for row in missing:
+        name = row["filename"]
+        if hashes.get(name) != row["file_sha256"]:
+            continue
+        fixture = config["sources"][name]
+        records = sources[name]
+        columns = tuple(records[0])
+        mapping = validate_mapping(columns, fixture["entity"], fixture["columns"])
+        branch_field = "branch_scope" if fixture["entity"] == "payments" else "branch_id"
+        version = record_import_schema(
+            conn,
+            row["import_id"],
+            file_sha256=hashes[name],
+            columns=columns,
+            branch_ids=sorted({r[mapping[branch_field]] for r in records}),
+        )
+        request = ConfirmMappingRequest(
+            source_version=version,
+            schema_variant=config["schema_variant"],
+            entity=fixture["entity"],
+            column_mapping=mapping,
+        )
+        conn.execute(
+            "INSERT INTO mapping_versions "
+            "(mapping_id,import_id,version,mapping_json,status,confirmed_by,confirmed_at) "
+            "VALUES (?,?,1,?,'confirmed',?,?)",
+            (
+                f"seed:{row['import_id']}:1",
+                row["import_id"],
+                canonical_json(request),
+                row["uploaded_by"],
+                DEMO_SEED_TIMESTAMP,
+            ),
+        )
+        restored += 1
+    return restored
+
+
+# Demo import IDs and row-ID prefixes that other teams' tests reference.
+_SEED_SOURCES = (
+    ("IMP-POS-001", "pos_orders.csv", "POS"),
+    ("IMP-BANK-001", "bank_statement.csv", "BANK"),
+    ("IMP-STL-001", "settlement.csv", "STL"),
+)
+_INSERT_RECORD = """INSERT INTO source_records (source_record_id, import_id, tenant_id, branch_id,
+    source_hash, sheet_name, row_number, record_pk, raw_payload_json, normalized_json, created_at)
+    VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)"""
+
+
+def _demo_payment_id(provider_txn_id: str) -> str:
+    """Seed-only naming convention (TXN-BANK-P100 -> P100); runtime imports use UUIDs."""
+    return provider_txn_id.rsplit("-", 1)[-1]
+
+
+def _seed_pipeline(conn: sqlite3.Connection, raw_dir: Path, hashes: dict[str, str]) -> None:
+    """Seed through the runtime loaders, normalizer, matcher, evidence registry and graph.
+
+    Nothing here hand-writes evidence: every evidence row and edge comes from the same
+    code that reconciles uploaded imports.
+    """
+    config = yaml.safe_load((raw_dir.parent / "mapping.yaml").read_text(encoding="utf-8"))
+    branches = [r[0] for r in conn.execute("SELECT branch_id FROM branches")]
+    nodes: list[RecordNode] = []
+    locators: dict[str, SourceLocator] = {}
+    orders: list[OrderFact] = []
+    settlements: list[SettlementFact] = []
+    payment_rows: list[tuple[object, dict[str, str | int]]] = []
+    notes: dict[str, str] = {}
+    for import_id, filename, tag in _SEED_SOURCES:
+        spec = config["sources"][filename]
+        entity, columns = spec["entity"], spec["columns"]
+        source = load_source_file(filename, "csv", root=raw_dir)
+        if source.sha256 != hashes[filename]:
+            raise ValueError(f"demo source changed while seeding: {filename}")
+        for row in source.tables[0].rows:
+            record_id = f"SR-{tag}-{row.row_number:03d}"
+            values = normalize_row(row.values, entity, columns, known_branches=branches)
+            pk = str(values.get("order_id" if entity == "orders" else "provider_txn_id"))
+            if entity == "settlement_records":
+                pk = str(values["settlement_ref"])
+            conn.execute(
+                _INSERT_RECORD,
+                (
+                    record_id,
+                    import_id,
+                    DEMO_TENANT_ID,
+                    values.get("branch_id", values.get("branch_scope")),
+                    source.sha256,
+                    row.row_number,
+                    pk,
+                    json.dumps(row.values, sort_keys=True),
+                    canonical_json(values),
+                    DEMO_SEED_TIMESTAMP,
+                ),
+            )
+            locators[record_id] = SourceLocator(
+                source_id=import_id,
+                source_type="csv",
+                source_hash=source.sha256,
+                row=row.row_number,
+                record_pk=pk,
+            )
+            if entity == "orders":
+                orders.append(order_fact(values, (record_id,)))
+                nodes.append(RecordNode(record_id, import_id, str(values["order_id"])))
+            elif entity == "payments":
+                payment_rows.append((record_id, values))
+                note = row.values.get(columns.get("reference_note", ""), "")
+                notes.setdefault(str(values["provider_txn_id"]), note)
+            else:
+                settlements.append(settlement_fact(values, record_id))
+                nodes.append(RecordNode(record_id, import_id))
+    conn.executemany(
+        "INSERT INTO orders VALUES (?, ?, ?, ?, ?, 'VND', ?, 1, ?)",
+        [
+            (
+                o.order_id,
+                DEMO_TENANT_ID,
+                o.branch_id,
+                o.order_date,
+                o.amount_vnd,
+                o.payment_status,
+                DEMO_SEED_TIMESTAMP,
+            )
+            for o in orders
+        ],
+    )
+    candidates, conflicts = deduplicate_payments(DEMO_TENANT_ID, payment_rows)
+    if conflicts:
+        raise ValueError("demo bank statement has conflicting provider transactions")
+    payments: list[PaymentFact] = []
+    for candidate in candidates:
+        v = candidate.values
+        payment_id = _demo_payment_id(str(v["provider_txn_id"]))
+        refs = tuple(str(r) for r in candidate.row_refs)
+        conn.execute(
+            "INSERT INTO payments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            (
+                payment_id,
+                DEMO_TENANT_ID,
+                v["provider_id"],
+                v["provider_txn_id"],
+                v["branch_scope"],
+                v["amount_vnd"],
+                v["currency"],
+                v["effective_status"],
+                v["occurred_at"],
+            ),
+        )
+        for ref in refs:
+            conn.execute(
+                "INSERT INTO payment_source_links VALUES "
+                "(?, ?, ?, ?, 'R08_PROVIDER_TXN_IDENTITY', ?)",
+                (
+                    f"PSL-{payment_id}-{ref[-3:]}",
+                    DEMO_TENANT_ID,
+                    payment_id,
+                    ref,
+                    DEMO_SEED_TIMESTAMP,
+                ),
+            )
+            nodes.append(RecordNode(ref, "IMP-BANK-001", payment_id))
+        payments.append(
+            payment_fact(payment_id, v, refs, reference_note=notes[str(v["provider_txn_id"])])
+        )
+
+    result = match_records(orders, payments, settlements)
+    evidence = build_evidence(
+        DEMO_TENANT_ID,
+        result,
+        payments,
+        locators,
+        created_at=datetime.fromisoformat(DEMO_SEED_TIMESTAMP),
+    )
+    record_evidence(conn, evidence)
+    lookup, status = evidence_lookup(evidence), {e.evidence_id: e.eligibility for e in evidence}
+    for m in result.matches:
+        if m.kind is MatchKind.SETTLEMENT_1_TO_N:
+            evidence_id = lookup(m)[0]
+            conn.execute(
+                "INSERT INTO settlement_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    m.settlement_ref,
+                    DEMO_TENANT_ID,
+                    m.payment_id,
+                    m.order_id,
+                    m.amount_vnd,
+                    m.source_record_ids[0],
+                    evidence_id,
+                    status[evidence_id].value,
+                    DEMO_SEED_TIMESTAMP,
+                ),
+            )
+    record_edges(conn, DEMO_TENANT_ID, provenance_edges(nodes, evidence), DEMO_SEED_TIMESTAMP)
+
+
 def seed_demo_database(
     db_path: Path | str,
     datasets_dir: Path | str,
@@ -56,8 +293,8 @@ def seed_demo_database(
 
     Seeds branches A/B/C, orders A101-A104 (800,000 VND total in A) + B201 + C301,
     canonical payments P100 (600,000 VND, deduplicated across 2 raw rows), P101 (200,000 VND),
-    P201 (150,000 VND), P301 (180,000 VND), settlement records, verified evidence, provenance
-    edges, and zero initial payment_allocations.
+    P201 (150,000 VND), P301 (180,000 VND), and zero initial payment_allocations. Source rows,
+    settlement records, evidence and provenance edges come from the reconciliation pipeline.
     """
     target_db = Path(db_path)
     raw_dir = Path(datasets_dir) / "coffee_001" / "raw"
@@ -83,13 +320,32 @@ def seed_demo_database(
     pos_rows = _load_csv_rows(pos_csv)
     bank_rows = _load_csv_rows(bank_csv)
     settlement_rows = _load_csv_rows(settlement_csv)
+    hashes = {
+        pos_csv.name: pos_hash,
+        bank_csv.name: bank_hash,
+        settlement_csv.name: settlement_hash,
+    }
+    sources = {
+        pos_csv.name: pos_rows,
+        bank_csv.name: bank_rows,
+        settlement_csv.name: settlement_rows,
+    }
 
     conn = get_connection(target_db)
     try:
         applied = apply_migrations(conn, groups=("domain", "workflow"))
 
-        existing_state = conn.execute("SELECT id FROM system_state WHERE id = 1").fetchone()
+        existing_state = conn.execute("SELECT db_id FROM system_state WHERE id = 1").fetchone()
         if existing_state is not None:
+            if existing_state["db_id"] == DEMO_DB_ID:
+                conn.execute("BEGIN IMMEDIATE")
+                with conn:
+                    if _seed_mapping_history(conn, raw_dir.parent, hashes, sources):
+                        conn.execute(
+                            "UPDATE system_state SET data_version=data_version+1, updated_at=? "
+                            "WHERE id=1",
+                            (utc_now().isoformat(),),
+                        )
             return {
                 "seeded": False,
                 "already_initialized": True,
@@ -167,338 +423,9 @@ def seed_demo_database(
                 """,
                 imports,
             )
+            _seed_mapping_history(conn, raw_dir.parent, hashes, sources)
 
-            # Seed raw POS source_records + canonical orders
-            for idx, row in enumerate(pos_rows, start=2):
-                src_rec_id = f"SR-POS-{idx:03d}"
-                normalized = {
-                    "order_id": row["order_id"],
-                    "branch_id": row["branch_id"],
-                    "order_date": row["order_date"],
-                    "amount_vnd": int(row["amount_vnd"]),
-                    "currency": row["currency"],
-                    "payment_status": row["payment_status"],
-                }
-                conn.execute(
-                    """
-                    INSERT INTO source_records (
-                        source_record_id, import_id, tenant_id, branch_id, source_hash,
-                        sheet_name, row_number, record_pk, raw_payload_json, normalized_json,
-                        created_at
-                    ) VALUES (?, 'IMP-POS-001', ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        src_rec_id,
-                        DEMO_TENANT_ID,
-                        row["branch_id"],
-                        pos_hash,
-                        idx,
-                        row["order_id"],
-                        json.dumps(row, sort_keys=True),
-                        json.dumps(normalized, sort_keys=True),
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO orders (
-                        order_id, tenant_id, branch_id, order_date, amount_vnd,
-                        currency, payment_status, row_version, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-                    """,
-                    (
-                        row["order_id"],
-                        DEMO_TENANT_ID,
-                        row["branch_id"],
-                        row["order_date"],
-                        int(row["amount_vnd"]),
-                        row["currency"],
-                        row["payment_status"],
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-
-            # Seed raw bank source_records + canonical deduplicated payments + links
-            txn_to_payment = {
-                "TXN-BANK-P100": "P100",
-                "TXN-BANK-P101": "P101",
-                "TXN-BANK-P201": "P201",
-                "TXN-BANK-P301": "P301",
-            }
-            inserted_payments: set[str] = set()
-            payment_primary_src: dict[str, tuple[str, int]] = {}
-            for idx, row in enumerate(bank_rows, start=2):
-                src_rec_id = f"SR-BANK-{idx:03d}"
-                payment_id = txn_to_payment[row["provider_txn_id"]]
-                normalized = {
-                    "payment_id": payment_id,
-                    "provider_id": row["provider_id"],
-                    "provider_txn_id": row["provider_txn_id"],
-                    "branch_scope": row["branch_scope"],
-                    "amount_vnd": int(row["amount_vnd"]),
-                    "currency": row["currency"],
-                    "effective_status": row["status"],
-                    "occurred_at": row["occurred_at"],
-                }
-                conn.execute(
-                    """
-                    INSERT INTO source_records (
-                        source_record_id, import_id, tenant_id, branch_id, source_hash,
-                        sheet_name, row_number, record_pk, raw_payload_json, normalized_json,
-                        created_at
-                    ) VALUES (?, 'IMP-BANK-001', ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        src_rec_id,
-                        DEMO_TENANT_ID,
-                        row["branch_scope"],
-                        bank_hash,
-                        idx,
-                        row["provider_txn_id"],
-                        json.dumps(row, sort_keys=True),
-                        json.dumps(normalized, sort_keys=True),
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                if payment_id not in inserted_payments:
-                    conn.execute(
-                        """
-                        INSERT INTO payments (
-                            payment_id, tenant_id, provider_id, provider_txn_id,
-                            branch_scope, amount_vnd, currency, effective_status,
-                            occurred_at, source_version
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                        """,
-                        (
-                            payment_id,
-                            DEMO_TENANT_ID,
-                            row["provider_id"],
-                            row["provider_txn_id"],
-                            row["branch_scope"],
-                            int(row["amount_vnd"]),
-                            row["currency"],
-                            row["status"],
-                            row["occurred_at"],
-                        ),
-                    )
-                    inserted_payments.add(payment_id)
-                    payment_primary_src[payment_id] = (src_rec_id, idx)
-
-                conn.execute(
-                    """
-                    INSERT INTO payment_source_links (
-                        link_id, tenant_id, payment_id, source_record_id,
-                        verified_by_rule, created_at
-                    ) VALUES (?, ?, ?, ?, 'R08_PROVIDER_TXN_IDENTITY', ?)
-                    """,
-                    (
-                        f"PSL-{payment_id}-{idx:03d}",
-                        DEMO_TENANT_ID,
-                        payment_id,
-                        src_rec_id,
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO evidence_edges (
-                        edge_id, tenant_id, edge_type, from_node_type, from_node_id,
-                        to_node_type, to_node_id, version, created_at
-                    ) VALUES (
-                        ?, ?, 'EXTRACTED_FROM', 'SourceRecord', ?,
-                        'Source', 'IMP-BANK-001', 1, ?
-                    )
-                    """,
-                    (f"ED-EXT-{src_rec_id}", DEMO_TENANT_ID, src_rec_id, DEMO_SEED_TIMESTAMP),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO evidence_edges (
-                        edge_id, tenant_id, edge_type, from_node_type, from_node_id,
-                        to_node_type, to_node_id, version, created_at
-                    ) VALUES (?, ?, 'REPRESENTS', 'SourceRecord', ?, 'CanonicalEntity', ?, 1, ?)
-                    """,
-                    (
-                        f"ED-REP-{src_rec_id}",
-                        DEMO_TENANT_ID,
-                        src_rec_id,
-                        payment_id,
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-
-            # Seed settlement rows (P100 -> A101, A102, A103) + verified evidence + edges
-            for idx, row in enumerate(settlement_rows, start=2):
-                src_rec_id = f"SR-STL-{idx:03d}"
-                payment_id = txn_to_payment[row["provider_txn_id"]]
-                order_id = row["order_id"]
-                amount_vnd = int(row["allocated_amount_vnd"])
-                evidence_id = f"EV-{payment_id}-{order_id}"
-
-                conn.execute(
-                    """
-                    INSERT INTO source_records (
-                        source_record_id, import_id, tenant_id, branch_id, source_hash,
-                        sheet_name, row_number, record_pk, raw_payload_json, normalized_json,
-                        created_at
-                    ) VALUES (?, 'IMP-STL-001', ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        src_rec_id,
-                        DEMO_TENANT_ID,
-                        row["branch_id"],
-                        settlement_hash,
-                        idx,
-                        row["settlement_ref"],
-                        json.dumps(row, sort_keys=True),
-                        json.dumps(
-                            {
-                                "payment_id": payment_id,
-                                "order_id": order_id,
-                                "amount_vnd": amount_vnd,
-                                "branch_id": row["branch_id"],
-                            },
-                            sort_keys=True,
-                        ),
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO evidence (
-                        evidence_id, tenant_id, branch_scope_json, relation, claim,
-                        source_id, source_record_id, source_hash, locator_json,
-                        payment_id, order_id, amount_bound_vnd, classification,
-                        allowed_uses_json, eligibility, evidence_version, revoked, created_at
-                    ) VALUES (
-                        ?, ?, ?, 'SETTLEMENT_1_TO_N', ?,
-                        'IMP-STL-001', ?, ?, ?,
-                        ?, ?, ?, 'financial_data',
-                        ?, 'VERIFIED_FOR_ALLOCATION', 1, 0, ?
-                    )
-                    """,
-                    (
-                        evidence_id,
-                        DEMO_TENANT_ID,
-                        json.dumps([row["branch_id"]]),
-                        f"Verified settlement allocates {amount_vnd} VND "
-                        f"from {payment_id} to {order_id}",
-                        src_rec_id,
-                        settlement_hash,
-                        json.dumps(
-                            {
-                                "source_id": "IMP-STL-001",
-                                "source_type": "csv",
-                                "source_hash": settlement_hash,
-                                "row": idx,
-                                "record_pk": row["settlement_ref"],
-                            },
-                            sort_keys=True,
-                        ),
-                        payment_id,
-                        order_id,
-                        amount_vnd,
-                        json.dumps(["reconciliation", "allocation"]),
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO settlement_records (
-                        settlement_id, tenant_id, payment_id, order_id, amount_vnd,
-                        source_record_id, evidence_id, eligibility, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'VERIFIED_FOR_ALLOCATION', ?)
-                    """,
-                    (
-                        row["settlement_ref"],
-                        DEMO_TENANT_ID,
-                        payment_id,
-                        order_id,
-                        amount_vnd,
-                        src_rec_id,
-                        evidence_id,
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO evidence_edges (
-                        edge_id, tenant_id, edge_type, from_node_type, from_node_id,
-                        to_node_type, to_node_id, version, created_at
-                    ) VALUES (?, ?, 'MATCHED_BY', 'CanonicalEntity', ?, 'Evidence', ?, 1, ?)
-                    """,
-                    (
-                        f"ED-MAT-{evidence_id}",
-                        DEMO_TENANT_ID,
-                        order_id,
-                        evidence_id,
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-
-            # Seed exact bank reference evidence for P101->A104, P201->B201, P301->C301
-            exact_pairs = [
-                ("P101", "A104", "A", 200000),
-                ("P201", "B201", "B", 150000),
-                ("P301", "C301", "C", 180000),
-            ]
-            for payment_id, order_id, branch_id, amount_vnd in exact_pairs:
-                src_rec_id, row_num = payment_primary_src[payment_id]
-                evidence_id = f"EV-{payment_id}-{order_id}"
-                conn.execute(
-                    """
-                    INSERT INTO evidence (
-                        evidence_id, tenant_id, branch_scope_json, relation, claim,
-                        source_id, source_record_id, source_hash, locator_json,
-                        payment_id, order_id, amount_bound_vnd, classification,
-                        allowed_uses_json, eligibility, evidence_version, revoked, created_at
-                    ) VALUES (
-                        ?, ?, ?, 'EXACT_ORDER_REF', ?,
-                        'IMP-BANK-001', ?, ?, ?,
-                        ?, ?, ?, 'financial_data',
-                        ?, 'VERIFIED_FOR_ALLOCATION', 1, 0, ?
-                    )
-                    """,
-                    (
-                        evidence_id,
-                        DEMO_TENANT_ID,
-                        json.dumps([branch_id]),
-                        f"Confirmed bank reference matches {payment_id} "
-                        f"({amount_vnd} VND) to {order_id}",
-                        src_rec_id,
-                        bank_hash,
-                        json.dumps(
-                            {
-                                "source_id": "IMP-BANK-001",
-                                "source_type": "csv",
-                                "source_hash": bank_hash,
-                                "row": row_num,
-                                "record_pk": payment_id,
-                            },
-                            sort_keys=True,
-                        ),
-                        payment_id,
-                        order_id,
-                        amount_vnd,
-                        json.dumps(["reconciliation", "allocation"]),
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO evidence_edges (
-                        edge_id, tenant_id, edge_type, from_node_type, from_node_id,
-                        to_node_type, to_node_id, version, created_at
-                    ) VALUES (?, ?, 'MATCHED_BY', 'CanonicalEntity', ?, 'Evidence', ?, 1, ?)
-                    """,
-                    (
-                        f"ED-MAT-{evidence_id}",
-                        DEMO_TENANT_ID,
-                        order_id,
-                        evidence_id,
-                        DEMO_SEED_TIMESTAMP,
-                    ),
-                )
+            _seed_pipeline(conn, raw_dir, hashes)
 
         return {
             "seeded": True,
