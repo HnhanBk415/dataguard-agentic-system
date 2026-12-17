@@ -27,6 +27,7 @@ class OrderFact:
     order_date: str  # timezone-aware ISO 8601
     payment_status: str = "Pending"
     source_record_ids: tuple[str, ...] = ()
+    currency: str = "VND"
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,7 @@ class PaymentFact:
     occurred_at: str  # timezone-aware ISO 8601
     reference_note: str = ""
     source_record_ids: tuple[str, ...] = ()
+    currency: str = "VND"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +117,7 @@ def order_fact(values: Mapping[str, str | int], records: tuple[str, ...] = ()) -
         str(values["order_date"]),
         str(values["payment_status"]),
         records,
+        currency=str(values["currency"]),
     )
 
 
@@ -135,6 +138,7 @@ def payment_fact(
         str(values["occurred_at"]),
         reference_note,
         records,
+        currency=str(values["currency"]),
     )
 
 
