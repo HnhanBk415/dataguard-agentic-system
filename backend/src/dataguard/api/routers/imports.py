@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Iterator
+from pathlib import PurePath
 from typing import Literal
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
+from dataguard.api.deps import get_settings, require_principal, require_roles
 from dataguard.api.errors import STANDARD_ERROR_RESPONSES
 from dataguard.api.schemas import (
     ConfirmMappingRequest,
@@ -14,9 +18,59 @@ from dataguard.api.schemas import (
     ImportSchemaPreviewResponse,
     ImportUploadResponse,
 )
-from dataguard.core.base import ServiceNotReadyError
+from dataguard.core.policy_model import Principal, Role
+from dataguard.core.settings import AppSettings
+from dataguard.data_engine.import_service import ImportConflict, materialize_import, register_import
+from dataguard.data_engine.intake import (
+    IntakeError,
+    raw_store_dir,
+    read_raw,
+    resolve_branches,
+    retain_raw,
+    schema_preview,
+    scoped_import,
+    select_table,
+)
+from dataguard.data_engine.loaders import LoaderLimits, SourceLoadError, load_source
+from dataguard.data_engine.mapping import MappingError
+from dataguard.data_engine.mapping_store import confirm_mapping
+from dataguard.data_engine.normalize import NormalizationError
+from dataguard.db.connection import get_connection
 
 router = APIRouter(prefix="/imports", tags=["imports"])
+SourceTypeField = Literal["csv", "xlsx", "sqlite"]
+EntityField = Literal["orders", "payments", "settlement_records"]
+
+
+def _db(settings: AppSettings = Depends(get_settings)) -> Iterator[sqlite3.Connection]:
+    if not settings.resolved_db_path.exists():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Database is not initialized.")
+    conn = get_connection(settings.resolved_db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _fail(code: int, exc: Exception, fallback: str) -> HTTPException:
+    """Messages from loaders/intake never contain cell values; others get a fixed text."""
+    if isinstance(exc, (SourceLoadError, IntakeError, NormalizationError)):
+        return HTTPException(code, str(exc))
+    return HTTPException(code, fallback)
+
+
+def _filename(raw: str | None) -> str:
+    name = PurePath((raw or "").replace("\\", "/")).name.strip()
+    if not name or len(name) > 255 or any(ord(c) < 32 for c in name):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid file name.")
+    return name
+
+
+def _visible(conn: sqlite3.Connection, principal: Principal, import_id: str) -> sqlite3.Row:
+    row = scoped_import(conn, principal, import_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Import not found.")
+    return row
 
 
 @router.post(
@@ -27,10 +81,45 @@ router = APIRouter(prefix="/imports", tags=["imports"])
 )
 def upload_import(
     file: UploadFile = File(...),
-    source_type: Literal["csv", "xlsx", "sqlite"] = Form(...),
+    source_type: SourceTypeField = Form(...),
+    table_name: str | None = Form(None),
+    principal: Principal = Depends(require_roles(Role.ADMIN, Role.REQUESTER)),
+    settings: AppSettings = Depends(get_settings),
+    conn: sqlite3.Connection = Depends(_db),
 ) -> ImportUploadResponse:
-    _ = (file, source_type)
-    raise ServiceNotReadyError("POST /api/v1/imports", owner="BE1", planned_sprint="S1 BE-01B")
+    filename = _filename(file.filename)
+    limit = LoaderLimits().max_bytes
+    data = file.file.read(limit + 1)
+    try:
+        source = load_source(data, source_type)
+        table = select_table(source, table_name)
+        branches = resolve_branches(conn, principal, table)
+        retain_raw(raw_store_dir(settings.resolved_db_path), source.sha256, data)
+        registration = register_import(
+            conn,
+            principal,
+            filename,
+            data,
+            source_type,
+            verified_branches=branches,
+            table_name=table.name,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Source is outside your scope.") from exc
+    except ImportConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except (SourceLoadError, IntakeError, MappingError) as exc:
+        raise _fail(422, exc, "Source schema is invalid.") from exc
+    row = _visible(conn, principal, registration.import_id)
+    return ImportUploadResponse(
+        import_id=row["import_id"],
+        filename=row["filename"],
+        source_type=row["source_type"],
+        file_sha256=row["file_sha256"],
+        row_count=row["row_count"],
+        mapping_status=row["mapping_status"],
+        warnings=list(source.warnings),
+    )
 
 
 @router.get(
@@ -39,11 +128,14 @@ def upload_import(
     responses=STANDARD_ERROR_RESPONSES,
     summary="Fetch scoped import metadata and SHA-256 fingerprint",
 )
-def get_import(import_id: str) -> ImportMetadataResponse:
-    _ = import_id
-    raise ServiceNotReadyError(
-        "GET /api/v1/imports/{import_id}", owner="BE1", planned_sprint="S1 BE-01B"
-    )
+def get_import(
+    import_id: str,
+    principal: Principal = Depends(require_principal),
+    conn: sqlite3.Connection = Depends(_db),
+) -> ImportMetadataResponse:
+    row = _visible(conn, principal, import_id)
+    fields = ImportMetadataResponse.model_fields
+    return ImportMetadataResponse.model_validate({k: row[k] for k in fields})
 
 
 @router.get(
@@ -52,11 +144,18 @@ def get_import(import_id: str) -> ImportMetadataResponse:
     responses=STANDARD_ERROR_RESPONSES,
     summary="Preview detected source schema and mapping proposal",
 )
-def get_import_schema(import_id: str) -> ImportSchemaPreviewResponse:
-    _ = import_id
-    raise ServiceNotReadyError(
-        "GET /api/v1/imports/{import_id}/schema", owner="BE1", planned_sprint="S1 BE-01B"
-    )
+def get_import_schema(
+    import_id: str,
+    entity: EntityField | None = Query(None),
+    principal: Principal = Depends(require_principal),
+    settings: AppSettings = Depends(get_settings),
+    conn: sqlite3.Connection = Depends(_db),
+) -> ImportSchemaPreviewResponse:
+    row = _visible(conn, principal, import_id)
+    try:
+        return schema_preview(row, raw_store_dir(settings.resolved_db_path), entity)
+    except (SourceLoadError, IntakeError) as exc:
+        raise _fail(409, exc, "Stored source is unavailable.") from exc
 
 
 @router.put(
@@ -67,9 +166,33 @@ def get_import_schema(import_id: str) -> ImportSchemaPreviewResponse:
 )
 def confirm_import_mapping(
     import_id: str,
-    _payload: ConfirmMappingRequest,
+    payload: ConfirmMappingRequest,
+    principal: Principal = Depends(require_roles(Role.ADMIN)),
+    settings: AppSettings = Depends(get_settings),
+    conn: sqlite3.Connection = Depends(_db),
 ) -> ConfirmMappingResponse:
-    _ = import_id
-    raise ServiceNotReadyError(
-        "PUT /api/v1/imports/{import_id}/mapping", owner="BE1", planned_sprint="S1 BE-01B"
+    """Confirm, then materialize the retained bytes; both steps are idempotent on retry."""
+    row = _visible(conn, principal, import_id)
+    try:
+        saved = confirm_mapping(conn, import_id, principal, payload)
+    except PermissionError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Import not found.") from exc
+    except MappingError as exc:
+        if "stale" in str(exc):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Source version is stale.") from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Mapping is invalid.") from exc
+    data = read_raw(raw_store_dir(settings.resolved_db_path), row["file_sha256"])
+    if data is not None:  # seeded demo imports were materialized by the seed itself
+        try:
+            materialize_import(conn, principal, import_id, data, row["source_type"])
+        except NormalizationError as exc:
+            raise _fail(422, exc, "Rows do not fit the mapping.") from exc
+        except (ImportConflict, MappingError) as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return ConfirmMappingResponse(
+        import_id=import_id,
+        mapping_version=saved.mapping_version,
+        mapping_status="confirmed",
+        confirmed_by=saved.confirmed_by,
+        confirmed_at=saved.confirmed_at,
     )

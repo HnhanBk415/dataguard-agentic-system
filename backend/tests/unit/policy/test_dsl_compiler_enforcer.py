@@ -510,8 +510,8 @@ def test_check_plan_actual_db_resolution_happy_path_and_sanitized_negative_cases
         )
         arg_dec = enforcer.check_plan(over_cap_plan, policy_a, principal_ab, scope_a, conn)
         assert arg_dec.allowed is False
-        assert len(arg_dec.violations) == 2
-        assert all(v.code == ViolationCode.ARG_OUT_OF_SCOPE for v in arg_dec.violations)
+        arg_viols = [v for v in arg_dec.violations if v.code == ViolationCode.ARG_OUT_OF_SCOPE]
+        assert {v.action_id for v in arg_viols} == {"big_1", "rev_1"}
         assert all(v.repairable is True for v in arg_dec.violations)
 
         # 5. Missing evidence_ids on write action -> MISSING_EVIDENCE (stage=PROVENANCE)

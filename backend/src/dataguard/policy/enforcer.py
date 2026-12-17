@@ -19,6 +19,8 @@ from dataguard.core.policy_model import (
     TaskScope,
 )
 from dataguard.core.violation import EditOp, Violation, ViolationCode, ViolationStage
+from dataguard.policy.budgets import CumulativeBudgetTracker
+from dataguard.policy.capability import verify_action_evidence
 from dataguard.policy.dsl import evaluate_arg_constraint, is_strict_int
 
 MAX_READ_PAGINATION_LIMIT = 100
@@ -783,6 +785,19 @@ class PolicyEnforcer:
             )
 
         all_violations: list[Violation] = []
+        tracker = CumulativeBudgetTracker(policy.budgets)
+        linked_payments_by_order: dict[str, set[str]] = {}
+        if _table_exists(conn, "payment_allocations"):
+            rows = conn.execute(
+                "SELECT order_id, payment_id FROM payment_allocations "
+                "WHERE tenant_id = ? AND status = 'Active'",
+                (scope.tenant_id,),
+            ).fetchall()
+            for row in rows:
+                linked_payments_by_order.setdefault(str(row["order_id"]), set()).add(
+                    str(row["payment_id"])
+                )
+
         for action in plan.topological_order():
             if action.kind == ActionKind.READ:
                 read_decision = self.authorize_read(
@@ -794,7 +809,7 @@ class PolicyEnforcer:
 
             # Write action enforcement
             try:
-                WriteToolName(action.tool)
+                write_tool = WriteToolName(action.tool)
             except ValueError:
                 all_violations.append(
                     Violation(
@@ -807,6 +822,11 @@ class PolicyEnforcer:
                     )
                 )
                 continue
+
+            if write_tool == WriteToolName.ALLOCATE_PAYMENT:
+                linked_payments_by_order.setdefault(
+                    str(action.args["order_id"]), set()
+                ).add(str(action.args["payment_id"]))
 
             table_violations = self._check_contract_tables_and_fields(action, policy)
             all_violations.extend(table_violations)
@@ -833,6 +853,17 @@ class PolicyEnforcer:
                 optional=action.optional,
             )
             all_violations.extend(rule_violations)
+
+            ev_violations = verify_action_evidence(
+                action,
+                policy,
+                scope,
+                conn,
+                linked_payments_by_order=linked_payments_by_order,
+            )
+            all_violations.extend(ev_violations)
+
+            all_violations.extend(tracker.record_plan_action(action))
 
         return PolicyDecision(
             allowed=len(all_violations) == 0,
