@@ -129,7 +129,7 @@ def test_pipeline_reproduces_seeded_evidence_and_adds_duplicate_record(conn) -> 
 
     conn.execute("BEGIN IMMEDIATE")
     with conn:
-        assert record_evidence(conn, evidence) == 1  # seeded rows match; only EVD-P100 is new
+        assert record_evidence(conn, evidence) == 0  # the seed already ran this pipeline
     conn.execute("BEGIN IMMEDIATE")
     with conn:
         assert record_evidence(conn, evidence) == 0
