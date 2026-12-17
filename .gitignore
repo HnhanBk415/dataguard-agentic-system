@@ -226,8 +226,6 @@ __marimo__/
 # Runtime data (SQLite DB, uploads, snapshots) lives in var/ (ignored above).
 /data/
 *.sqlite
-# Synthetic source fixtures are committed on purpose.
-!datasets/**/*.sqlite
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
