@@ -71,10 +71,12 @@ export interface SessionLoginResponse {
   user: SessionUserInfo;
 }
 
+export type ImportSourceType = "csv" | "xlsx" | "sqlite";
+
 export interface ImportUploadResponse {
   import_id: string;
   filename: string;
-  source_type: "csv" | "xlsx" | "sqlite";
+  source_type: ImportSourceType;
   file_sha256: string;
   row_count: number;
   mapping_status: "pending" | "confirmed" | "rejected";
@@ -84,7 +86,7 @@ export interface ImportUploadResponse {
 export interface ImportMetadataResponse {
   import_id: string;
   tenant_id: string;
-  source_type: "csv" | "xlsx" | "sqlite";
+  source_type: ImportSourceType;
   filename: string;
   file_sha256: string;
   schema_variant: string;
@@ -327,4 +329,111 @@ export interface SmtComparisonResult {
   witness?: Record<string, unknown> | null;
   reason: string;
   elapsed_ms: number;
+}
+
+export type EvidenceEligibility =
+  | "VERIFIED_FOR_ALLOCATION"
+  | "CONFIRMED_MANUAL"
+  | "REVIEW_ONLY"
+  | "INELIGIBLE"
+  | "REVOKED";
+
+export type EvidenceRelation =
+  | "EXACT_ORDER_REF"
+  | "SETTLEMENT_1_TO_N"
+  | "SOURCE_DUPLICATE"
+  | "AMOUNT_DATE_HEURISTIC"
+  | "REVERSAL"
+  | "MANUAL_CONFIRMATION";
+
+export interface SourceLocator {
+  source_id: string;
+  source_type: string;
+  source_hash: string;
+  sheet?: string | null;
+  row?: number | null;
+  record_pk?: string | null;
+}
+
+export interface Capability {
+  tenant_id: string;
+  branch_scope: string[];
+  allowed_uses?: string[];
+  amount_bound_vnd?: number | null;
+  classification?: string;
+  revoked?: boolean;
+  task_id?: string | null;
+  trusted?: boolean;
+}
+
+export interface Evidence {
+  evidence_id: string;
+  tenant_id: string;
+  branch_scope: string[];
+  relation: EvidenceRelation;
+  claim: string;
+  source_locator: SourceLocator;
+  source_record_id: string;
+  eligibility: EvidenceEligibility;
+  capability: Capability;
+  amount_bound_vnd?: number | null;
+  canonical_entity_ids?: string[];
+  created_at?: string;
+  evidence_version?: number;
+  order_id?: string | null;
+  payment_id?: string | null;
+}
+
+export interface RunCasesResponse {
+  run_id: string;
+  cases?: DiscrepancyCaseSummary[];
+}
+
+export interface RunEvidenceResponse {
+  run_id: string;
+  evidence: Evidence;
+}
+
+export interface ConfirmMatchRequest {
+  candidate_id: string;
+  decision: "confirm" | "reject";
+  expected_version: number;
+  reason?: string;
+}
+
+export interface ConfirmMatchResponse {
+  run_id: string;
+  candidate_id: string;
+  decision: "confirm" | "reject";
+  evidence_id?: string | null;
+  new_run_id?: string | null;
+}
+
+export interface RetryRunResponse {
+  run_id: string;
+  parent_run_id: string;
+  status: RunStatus;
+}
+
+export interface RuleValidationRequest {
+  rule_id: string;
+  timing: "ALWAYS" | "AT_END";
+  severity: "HARD" | "SOFT";
+  expression_ast: Record<string, unknown>;
+  description: string;
+}
+
+export interface RuleValidationResponse {
+  valid: boolean;
+  activated?: boolean;
+  errors?: string[];
+}
+
+export interface RunTraceResponse {
+  run_id: string;
+  status: RunStatus;
+  events?: TraceEvent[];
+  repairs?: RepairResult[];
+  smt_results?: SmtComparisonResult[];
+  violations?: Violation[];
 }

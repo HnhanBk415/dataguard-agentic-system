@@ -4,6 +4,8 @@ import type {
   ApprovalDecisionResponse,
   CommitRunRequest,
   CommitRunResponse,
+  ConfirmMatchRequest,
+  ConfirmMatchResponse,
   ConfirmMappingRequest,
   ConfirmMappingResponse,
   CreateRunRequest,
@@ -11,13 +13,22 @@ import type {
   HealthResponse,
   ImportMetadataResponse,
   ImportSchemaPreviewResponse,
+  ImportSourceType,
+  ImportUploadResponse,
   PlanDiffResponse,
   ReportResponse,
+  RetryRunResponse,
+  RuleValidationRequest,
+  RuleValidationResponse,
   RunAuditResponse,
+  RunCasesResponse,
   RunDetailResponse,
+  RunEvidenceResponse,
+  RunTraceResponse,
   SessionLoginRequest,
   SessionLoginResponse,
 } from "./types";
+import { tokenStore } from "./tokenStore";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
 
@@ -40,6 +51,7 @@ export class DataGuardApiError extends Error {
 export interface ApiClientConfig {
   baseUrl?: string;
   getToken?: () => string | null;
+  onUnauthorized?: () => void;
 }
 
 /**
@@ -49,11 +61,13 @@ export interface ApiClientConfig {
 export class DataGuardApiClient {
   private readonly baseUrl: string;
   private readonly getToken: () => string | null;
+  private readonly onUnauthorized: () => void;
 
   constructor(config: ApiClientConfig = {}) {
     const envBase = import.meta.env.VITE_API_BASE_URL as string | undefined;
     this.baseUrl = (config.baseUrl ?? envBase ?? DEFAULT_API_BASE).replace(/\/+$/, "");
     this.getToken = config.getToken ?? (() => null);
+    this.onUnauthorized = config.onUnauthorized ?? (() => undefined);
   }
 
   private async request<T>(
@@ -79,6 +93,9 @@ export class DataGuardApiClient {
     });
 
     if (!response.ok) {
+      if (response.status === 401) {
+        this.onUnauthorized();
+      }
       let errorPayload: ApiErrorResponse;
       try {
         errorPayload = (await response.json()) as ApiErrorResponse;
@@ -106,13 +123,31 @@ export class DataGuardApiClient {
     });
   }
 
+  uploadImport(
+    file: File,
+    sourceType: ImportSourceType,
+    tableName?: string,
+  ): Promise<ImportUploadResponse> {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("source_type", sourceType);
+    if (tableName) {
+      form.append("table_name", tableName);
+    }
+    return this.request<ImportUploadResponse>("/imports", { method: "POST", body: form });
+  }
+
   getImport(importId: string): Promise<ImportMetadataResponse> {
     return this.request<ImportMetadataResponse>(`/imports/${encodeURIComponent(importId)}`);
   }
 
-  getImportSchema(importId: string): Promise<ImportSchemaPreviewResponse> {
+  getImportSchema(
+    importId: string,
+    entity?: ConfirmMappingRequest["entity"],
+  ): Promise<ImportSchemaPreviewResponse> {
+    const query = entity ? `?entity=${encodeURIComponent(entity)}` : "";
     return this.request<ImportSchemaPreviewResponse>(
-      `/imports/${encodeURIComponent(importId)}/schema`,
+      `/imports/${encodeURIComponent(importId)}/schema${query}`,
     );
   }
 
@@ -179,6 +214,43 @@ export class DataGuardApiClient {
   getAudit(runId: string): Promise<RunAuditResponse> {
     return this.request<RunAuditResponse>(`/runs/${encodeURIComponent(runId)}/audit`);
   }
+
+  getRunTrace(runId: string): Promise<RunTraceResponse> {
+    return this.request<RunTraceResponse>(`/runs/${encodeURIComponent(runId)}/trace`);
+  }
+
+  getRunCases(runId: string): Promise<RunCasesResponse> {
+    return this.request<RunCasesResponse>(`/runs/${encodeURIComponent(runId)}/cases`);
+  }
+
+  getEvidence(runId: string, evidenceId: string): Promise<RunEvidenceResponse> {
+    return this.request<RunEvidenceResponse>(
+      `/runs/${encodeURIComponent(runId)}/evidence/${encodeURIComponent(evidenceId)}`,
+    );
+  }
+
+  confirmMatch(runId: string, payload: ConfirmMatchRequest): Promise<ConfirmMatchResponse> {
+    return this.request<ConfirmMatchResponse>(
+      `/runs/${encodeURIComponent(runId)}/matches/confirm`,
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+  }
+
+  retryRun(runId: string): Promise<RetryRunResponse> {
+    return this.request<RetryRunResponse>(`/runs/${encodeURIComponent(runId)}/retry`, {
+      method: "POST",
+    });
+  }
+
+  validateRule(payload: RuleValidationRequest): Promise<RuleValidationResponse> {
+    return this.request<RuleValidationResponse>("/rules/validate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
 }
 
-export const apiClient = new DataGuardApiClient();
+export const apiClient = new DataGuardApiClient({
+  getToken: () => tokenStore.getToken(),
+  onUnauthorized: () => tokenStore.expire(),
+});

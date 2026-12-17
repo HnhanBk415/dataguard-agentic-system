@@ -96,13 +96,22 @@ def get_policy_service(
     return svc
 
 
-def get_simulation_service(request: Request) -> SimulationService:
+def get_simulation_service(
+    request: Request,
+    policy_service: PolicyService = Depends(get_policy_service),
+) -> SimulationService:
     """Resolve app-scoped SimulationService or BE3's runtime implementation if available."""
     svc = getattr(request.app.state, "simulation_service", None)
     if svc is not None:
         return svc
 
     import dataguard.simulation as sim_pkg
+
+    simulator_cls = getattr(sim_pkg, "Simulator", None)
+    if simulator_cls is not None:
+        instance = simulator_cls(policy_service=policy_service)
+        request.app.state.simulation_service = instance
+        return instance
 
     for attr_name in ("DefaultSimulationService", "SimulationEngine", "SandboxSimulationService"):
         candidate = getattr(sim_pkg, attr_name, None)

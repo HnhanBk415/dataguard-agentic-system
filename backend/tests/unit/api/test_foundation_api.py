@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from dataguard.api.app import create_app
@@ -58,20 +59,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
     client = TestClient(create_app(settings))
 
     cases = [
-        ("GET", "/api/v1/imports/IMP-1", {}),
-        ("GET", "/api/v1/imports/IMP-1/schema", {}),
-        (
-            "PUT",
-            "/api/v1/imports/IMP-1/mapping",
-            {
-                "json": {
-                    "source_version": 1,
-                    "schema_variant": "coffee_001_v1",
-                    "entity": "orders",
-                    "column_mapping": {"order_id": "order_id"},
-                }
-            },
-        ),
         (
             "POST",
             "/api/v1/rules/validate",
@@ -109,7 +96,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
         ),
         ("POST", "/api/v1/runs/RUN-1/retry", {}),
         ("GET", "/api/v1/runs/RUN-1/trace", {}),
-        ("GET", "/api/v1/runs/RUN-1/plans/1/diff", {}),
         ("GET", "/api/v1/runs/RUN-1/report?format=json", {}),
     ]
 
@@ -159,6 +145,12 @@ def test_cors_allows_configured_origin_and_blocks_unknown_origin(tmp_path: Path)
         },
     )
     assert blocked.headers.get("access-control-allow-origin") is None
+
+
+def test_env_cors_origins_override_preview_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    origin = "https://workspace.example.com"
+    monkeypatch.setenv("DATAGUARD_CORS_ORIGINS", json.dumps([origin]))
+    assert load_settings().cors_origins == [origin]
 
 
 def _normalize_uploadfile_schema(node: object) -> object:

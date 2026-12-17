@@ -227,6 +227,17 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
           }
         },
         "required": [
@@ -2680,6 +2691,7 @@
     },
     "/api/v1/imports/{import_id}/mapping": {
       "put": {
+        "description": "Confirm, then materialize the retained bytes; both steps are idempotent on retry.",
         "operationId": "confirm_import_mapping_api_v1_imports__import_id__mapping_put",
         "parameters": [
           {
@@ -2791,6 +2803,27 @@
             "schema": {
               "title": "Import Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "orders",
+                    "payments",
+                    "settlement_records"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity"
             }
           }
         ],

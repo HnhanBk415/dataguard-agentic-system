@@ -33,6 +33,7 @@ from dataguard.core import (
     SimulationResult,
     TaskGoal,
     TaskScope,
+    utc_now,
 )
 from dataguard.core.policy_model import EffectivePolicy
 from dataguard.core.settings import AppSettings, load_settings
@@ -364,7 +365,7 @@ def _seed_prepared_run(
     finally:
         conn.close()
 
-    mgr = ApprovalManager(db_path=db_file, settings=settings, clock=lambda: SIM_TIME)
+    mgr = ApprovalManager(db_path=db_file, settings=settings, clock=utc_now)
     pkg = mgr.create_package(run_id, plan, sim, requester, scope)
     return pkg.package_hash
 
@@ -622,7 +623,10 @@ def test_end_to_end_http_decision_commit_audit_rbac_and_restart(tmp_path: Path) 
     assert idem_restarted.json()["receipt"] == receipt_1
 
 
-def test_http_drift_and_rollback_responses_and_501_when_be3_absent(tmp_path: Path) -> None:
+def test_http_drift_and_rollback_responses_and_501_when_be3_absent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # 1. HTTP Drift response (status=DRIFTED, drift_detected=True) -> replay returns 409
     db_drift, settings_drift = _seed_db(tmp_path / "drift", "drift_http.sqlite")
     kernel_drift = _ApiTestSqlKernel()
@@ -710,6 +714,9 @@ def test_http_drift_and_rollback_responses_and_501_when_be3_absent(tmp_path: Pat
     ).status_code == 409
 
     # 3. Missing BE3 SimulationService on app -> canonical 501 NOT_IMPLEMENTED
+    import dataguard.simulation as sim_pkg
+
+    monkeypatch.setattr(sim_pkg, "Simulator", None)
     db_501, settings_501 = _seed_db(tmp_path / "p501", "no_be3.sqlite")
     hash_501 = _seed_prepared_run(
         db_501, settings_501, run_id="RUN-HTTP-501", kernel=_ApiTestSqlKernel()
