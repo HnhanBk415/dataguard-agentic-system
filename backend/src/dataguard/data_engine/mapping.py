@@ -92,6 +92,18 @@ def _fields(entity: Entity) -> dict[str, tuple[str, ...]]:
         raise MappingError("unsupported entity") from exc
 
 
+def branch_columns(columns: Sequence[str]) -> tuple[str, ...]:
+    """Headers naming a branch for any entity. Used to scope intake, never to map."""
+    names = {
+        name
+        for fields in _ALIASES.values()
+        for field_name, aliases in fields.items()
+        if field_name in {"branch_id", "branch_scope"}
+        for name in aliases
+    }
+    return tuple(column for column in _validate_columns(columns) if _header_key(column) in names)
+
+
 def propose_mapping(columns: Sequence[str], entity: Entity) -> SchemaProposal:
     """Propose every recognized candidate; ambiguity is never auto-resolved."""
     columns = _validate_columns(columns)

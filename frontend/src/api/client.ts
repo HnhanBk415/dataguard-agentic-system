@@ -11,6 +11,8 @@ import type {
   HealthResponse,
   ImportMetadataResponse,
   ImportSchemaPreviewResponse,
+  ImportSourceType,
+  ImportUploadResponse,
   PlanDiffResponse,
   ReportResponse,
   RunAuditResponse,
@@ -106,13 +108,31 @@ export class DataGuardApiClient {
     });
   }
 
+  uploadImport(
+    file: File,
+    sourceType: ImportSourceType,
+    tableName?: string,
+  ): Promise<ImportUploadResponse> {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("source_type", sourceType);
+    if (tableName) {
+      form.append("table_name", tableName);
+    }
+    return this.request<ImportUploadResponse>("/imports", { method: "POST", body: form });
+  }
+
   getImport(importId: string): Promise<ImportMetadataResponse> {
     return this.request<ImportMetadataResponse>(`/imports/${encodeURIComponent(importId)}`);
   }
 
-  getImportSchema(importId: string): Promise<ImportSchemaPreviewResponse> {
+  getImportSchema(
+    importId: string,
+    entity?: ConfirmMappingRequest["entity"],
+  ): Promise<ImportSchemaPreviewResponse> {
+    const query = entity ? `?entity=${encodeURIComponent(entity)}` : "";
     return this.request<ImportSchemaPreviewResponse>(
-      `/imports/${encodeURIComponent(importId)}/schema`,
+      `/imports/${encodeURIComponent(importId)}/schema${query}`,
     );
   }
 
