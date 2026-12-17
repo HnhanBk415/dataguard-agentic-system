@@ -38,6 +38,7 @@ from dataguard.core import (
     TaskGoal,
     TaskScope,
     sha256_canonical,
+    utc_now,
 )
 from dataguard.core.policy_model import CumulativeBudget, EffectivePolicy, SmtStatus
 from dataguard.core.settings import AppSettings, load_settings
@@ -717,7 +718,7 @@ def test_group_03_self_approval_role_escalation_and_stale_authority(tmp_path: Pa
         requester=_principal_ab(),
         scope=_scope(["A"]),
         kernel=kernel,
-        clock=clock,
+        clock=utc_now,
     )
     assert (
         client.post(
@@ -1228,7 +1229,7 @@ def test_group_11_hash_chain_tamper_and_fe_audit_timeline_completeness(tmp_path:
         requester=_principal_ab(),
         scope=_scope(["A"]),
         kernel=kernel,
-        clock=_Clock(BASE_TIME),
+        clock=utc_now,
     )
 
     app = create_app(settings)
@@ -1275,17 +1276,27 @@ def test_group_11_hash_chain_tamper_and_fe_audit_timeline_completeness(tmp_path:
 def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Path) -> None:
     """Exercise BE04 ExecutionHarness + BE02 Policy/Commit/Audit on coffee-001 (800k VND)."""
     db_file, settings, _ = _seed_isolated_env(tmp_path, "e2e_800k.sqlite")
+    policy_service = DefaultPolicyService(settings)
     real_sim_cls = next(
         (
             getattr(sim_pkg, name)
-            for name in ("DefaultSimulationService", "SimulationEngine", "SandboxSimulationService")
+            for name in (
+                "Simulator",
+                "DefaultSimulationService",
+                "SimulationEngine",
+                "SandboxSimulationService",
+            )
             if getattr(sim_pkg, name, None) is not None
         ),
         None,
     )
-    sim_service = real_sim_cls() if real_sim_cls is not None else _SecuritySqlDomainKernel()
+    if real_sim_cls is None:
+        sim_service: Any = _SecuritySqlDomainKernel()
+    elif real_sim_cls.__name__ == "Simulator":
+        sim_service = real_sim_cls(policy_service=policy_service)
+    else:
+        sim_service = real_sim_cls()
 
-    policy_service = DefaultPolicyService(settings)
     harness = ExecutionHarness(
         policy_service=policy_service,
         simulation_service=sim_service,
@@ -1293,7 +1304,50 @@ def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Pa
     )
     requester = _principal_ab()
     scope = _scope(["A"])
-    plan = _full_800k_plan()
+    base_800k = _full_800k_plan()
+    plan = base_800k.model_copy(
+        update={
+            "actions": [
+                *base_800k.actions,
+                Action(
+                    action_id="a1_paid",
+                    tool="update_payment_status",
+                    kind=ActionKind.WRITE,
+                    args={"order_id": "A101", "status": "Paid"},
+                    evidence_ids=["EV-P100-A101"],
+                    depends_on=["a1"],
+                    goal_ids=["G1"],
+                ),
+                Action(
+                    action_id="a2_paid",
+                    tool="update_payment_status",
+                    kind=ActionKind.WRITE,
+                    args={"order_id": "A102", "status": "Paid"},
+                    evidence_ids=["EV-P100-A102"],
+                    depends_on=["a2"],
+                    goal_ids=["G1"],
+                ),
+                Action(
+                    action_id="a3_paid",
+                    tool="update_payment_status",
+                    kind=ActionKind.WRITE,
+                    args={"order_id": "A103", "status": "Paid"},
+                    evidence_ids=["EV-P100-A103"],
+                    depends_on=["a3"],
+                    goal_ids=["G1"],
+                ),
+                Action(
+                    action_id="a4_paid",
+                    tool="update_payment_status",
+                    kind=ActionKind.WRITE,
+                    args={"order_id": "A104", "status": "Paid"},
+                    evidence_ids=["EV-P101-A104"],
+                    depends_on=["a4"],
+                    goal_ids=["G1"],
+                ),
+            ]
+        }
+    )
 
     # Stage 1 (BE04 Prepare + BE02 PolicyService)
     prep_outcome = harness.prepare_plan(
@@ -1343,7 +1397,7 @@ def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Pa
         conn.close()
 
     exec_svc = DefaultExecutionService(
-        db_file, simulation_service=sim_service, settings=settings, clock=_Clock(BASE_TIME)
+        db_file, simulation_service=sim_service, settings=settings, clock=utc_now
     )
     pkg = exec_svc.create_package(prep_outcome.run_id, plan, sim_res, requester, scope)
 
