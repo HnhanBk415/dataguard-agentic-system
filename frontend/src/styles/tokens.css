@@ -1,0 +1,94 @@
+/*
+ * Design tokens exported from Figma file Kdkx8MyB5fF8QqVjOYOc4S (Foundations page).
+ * Names follow the Figma variable code syntax (Arco naming, Blue Mobile UI palette).
+ * Regenerate from Figma instead of editing values by hand.
+ */
+:root {
+  /* Neutral */
+  --color-text-1: #000000;
+  --color-text-2: rgba(0, 0, 0, 0.8);
+  --color-text-3: rgba(0, 0, 0, 0.6);
+  --color-text-4: rgba(0, 0, 0, 0.2);
+  --color-text-white: #ffffff;
+  --color-fill-1: rgba(0, 0, 0, 0.02);
+  --color-fill-2: rgba(0, 0, 0, 0.04);
+  --color-fill-3: rgba(0, 0, 0, 0.1);
+  --color-fill-4: rgba(0, 0, 0, 0.2);
+  --color-border-1: rgba(0, 0, 0, 0.04);
+  --color-border-2: rgba(0, 0, 0, 0.1);
+  --color-border-3: rgba(0, 0, 0, 0.2);
+  --color-border-4: rgba(0, 0, 0, 0.4);
+  --color-bg-1: #ffffff;
+  --color-bg-2: #e5f4fe;
+  --color-bg-3: #ffffff;
+  --color-bg-white: #ffffff;
+
+  /* Background trio: 60% white, 30% blue, 10% turquoise */
+  --color-bg-page: #ffffff;
+  --color-bg-panel: #e5f4fe;
+  --color-bg-accent: #e6faff;
+  --color-bg-brand: #1e90ff;
+  --color-bg-brand-accent: #03ccfd;
+
+  /* Primary (blue) */
+  --color-primary-1: #e5f4fe;
+  --color-primary-2: #c4e3f7;
+  --color-primary-3: #8ec7ff;
+  --color-primary-4: #1e90ff;
+  --color-primary-5: #0073e2;
+  --color-primary-6: #0068ce;
+  --color-primary-7: #0052a3;
+
+  /* Secondary (turquoise) */
+  --color-secondary-1: #e6faff;
+  --color-secondary-2: #b8f0fe;
+  --color-secondary-3: #7fe3fe;
+  --color-secondary-4: #03ccfd;
+  --color-secondary-5: #02b4e0;
+  --color-secondary-6: #029cc1;
+  --color-secondary-7: #017f9e;
+
+  /* Functional */
+  --color-success-1: #edfcf0;
+  --color-success-4: #7be08c;
+  --color-success-6: #27a53c;
+  --color-success-7: #1e802e;
+  --color-warning-1: #fff5eb;
+  --color-warning-6: #d5700b;
+  --color-warning-7: #a55709;
+  --color-danger-1: #feecec;
+  --color-danger-5: #e42525;
+  --color-danger-6: #c81919;
+  --color-danger-7: #9a1313;
+
+  /* Tints */
+  --color-tint-blue: #c4e3f7;
+  --color-tint-indigo: #b8f0fe;
+
+  /* Spacing */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-40: 40px;
+  --space-80: 80px;
+
+  /* Radius */
+  --radius-4: 4px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-16: 16px;
+  --radius-full: 999px;
+
+  /* Effects */
+  --shadow-1: 0 4px 10px rgba(0, 0, 0, 0.1);
+  --shadow-2: 0 8px 20px rgba(0, 0, 0, 0.1);
+
+  /* Typography (text styles) */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+}

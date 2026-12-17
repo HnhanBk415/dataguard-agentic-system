@@ -14,6 +14,10 @@ npm run dev
 
 Copy `.env.example` to `.env.local` if pointing to a non-default API URL (`VITE_API_BASE_URL=http://127.0.0.1:8000`). Never place LLM API keys or backend secrets in frontend env vars.
 
+## Browser regression tests
+
+Activate the Python environment with the backend dependencies installed. From `frontend/`, run `npm ci` and `npm run test:e2e` with Google Chrome installed. Playwright starts the local API on port 8000 and the production preview on port 4173. Both ports must be available. The tests use demo sign-in and check the run request before submission.
+
 ## Layout
 
 ```text
