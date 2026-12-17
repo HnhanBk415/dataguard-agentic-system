@@ -63,6 +63,7 @@ def compute_eligibility(
         if (
             e.eligibility in ALLOCATABLE
             and not e.capability.revoked
+            and "allocation" in e.capability.allowed_uses
             and e.payment_id
             and e.order_id
             and e.amount_bound_vnd is not None
@@ -77,6 +78,8 @@ def compute_eligibility(
             or order is None
             or payment.effective_status != "Confirmed"
             or payment.branch_scope != order.branch_id
+            or payment.currency != "VND"
+            or order.currency != "VND"
             or not all(set(e.branch_scope) == {order.branch_id} for e in items)
         ):
             continue

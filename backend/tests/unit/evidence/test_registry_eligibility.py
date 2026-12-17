@@ -27,6 +27,8 @@ from dataguard.reconciliation.matcher import (
     PaymentFact,
     SettlementFact,
     match_records,
+    order_fact,
+    payment_fact,
 )
 
 V = EvidenceEligibility
@@ -188,6 +190,55 @@ def test_eligible_links_subtract_active_allocations_and_skip_untrusted(conn) -> 
     assert ("P101", "A104") not in {
         (lk.payment_id, lk.order_id) for lk in compute_eligibility(revoked, payments, orders).links
     }
+
+
+@pytest.mark.parametrize(
+    ("payment_currency", "order_currency", "allowed_uses", "eligible"),
+    [
+        ("VND", "VND", ["allocation"], True),
+        ("VND", "VND", ["review"], False),
+        ("USD", "VND", ["allocation"], False),
+        ("VND", "USD", ["allocation"], False),
+        ("USD", "USD", ["allocation"], False),
+    ],
+)
+def test_manual_evidence_requires_allocation_use_and_vnd(
+    payment_currency, order_currency, allowed_uses, eligible
+) -> None:
+    order = order_fact(
+        {
+            "order_id": "D1",
+            "branch_id": "A",
+            "amount_vnd": 100,
+            "order_date": "2026-12-10T10:00:00+07:00",
+            "payment_status": "Pending",
+            "currency": order_currency,
+        }
+    )
+    payment = payment_fact(
+        "P1",
+        {
+            "provider_txn_id": "T1",
+            "branch_scope": "A",
+            "amount_vnd": 100,
+            "occurred_at": "2026-12-10T11:00:00+07:00",
+            "effective_status": "Confirmed",
+            "currency": payment_currency,
+        },
+        ("r1",),
+        reference_note="D1",
+    )
+    locators = {"r1": SourceLocator(source_id="I", source_type="csv", source_hash="h", row=2)}
+    (evidence,) = build_evidence("t", match_records([order], [payment]), [payment], locators)
+    manual = evidence.model_copy(
+        update={
+            "relation": EvidenceRelation.MANUAL_CONFIRMATION,
+            "eligibility": V.CONFIRMED_MANUAL,
+            "capability": evidence.capability.model_copy(update={"allowed_uses": allowed_uses}),
+        }
+    )
+    links = compute_eligibility([manual], [payment], [order]).links
+    assert len(links) == int(eligible)
 
 
 def test_review_reversal_and_missing_provenance_are_never_allocatable() -> None:
