@@ -16,6 +16,7 @@ from dataguard.api.deps import (
     require_roles,
 )
 from dataguard.api.errors import STANDARD_ERROR_RESPONSES, ApiErrorResponse
+from dataguard.api.inspection import RunView, allocated, run_view
 from dataguard.api.schemas import (
     CreateRunRequest,
     CreateRunResponse,
@@ -25,12 +26,12 @@ from dataguard.api.schemas import (
     RunListResponse,
     RunTraceResponse,
 )
-from dataguard.core.base import ServiceNotReadyError
 from dataguard.core.execution import RunOutcome, RunStatus
 from dataguard.core.interfaces import ExecutionService, PolicyService, SimulationService
 from dataguard.core.policy_model import Principal, Role
 from dataguard.core.settings import AppSettings
 from dataguard.data_engine.read_service import SqliteReadBackend
+from dataguard.data_engine.selection import resolve_selection
 from dataguard.db.connection import get_connection
 from dataguard.harness.prepare import ExecutionHarness
 from dataguard.harness.sqlite_store import SqliteRunStore
@@ -73,10 +74,7 @@ def _require_run_outcome(
         503: {"model": ApiErrorResponse, "description": "Planner or run database unavailable"},
     },
     summary="Create and synchronously prepare a reconciliation run (supports Idempotency-Key)",
-    description=(
-        "Uses scoped canonical ledger data. Leave import_ids empty until import selection "
-        "is supported by the planner and verification pipeline."
-    ),
+    description="Use confirmed imports or the scoped canonical ledger when none are selected.",
 )
 def create_run(
     payload: CreateRunRequest,
@@ -88,6 +86,29 @@ def create_run(
     simulation_service: SimulationService = Depends(get_simulation_service),
     execution_service: ExecutionService = Depends(get_execution_service),
 ) -> CreateRunResponse:
+    return _prepare(
+        payload,
+        request,
+        idempotency_key,
+        principal,
+        settings,
+        policy_service,
+        simulation_service,
+        execution_service,
+    )
+
+
+def _prepare(
+    payload,
+    request,
+    idempotency_key,
+    principal,
+    settings,
+    policy_service,
+    simulation_service,
+    execution_service,
+    parent_run_id=None,
+):
     branches = set(payload.branch_ids)
     if not branches.issubset(principal.branch_ids):
         raise HTTPException(status_code=403, detail="Run branches are outside your scope.")
@@ -100,14 +121,23 @@ def create_run(
         or (idempotency_key is not None and not idempotency_key.strip())
     ):
         raise HTTPException(status_code=422, detail="Invalid query, scope, dates, or retry key.")
-    if payload.import_ids:
-        raise HTTPException(
-            status_code=422,
-            detail="Import selection is unavailable. Leave it empty to use scoped ledger data.",
-        )
     if not settings.resolved_db_path.is_file():
         raise HTTPException(status_code=503, detail="Run database is not initialized.")
 
+    selection = None
+    if payload.import_ids:
+        try:
+            with closing(get_connection(settings.resolved_db_path)) as conn:
+                selection = resolve_selection(
+                    conn,
+                    principal,
+                    payload.import_ids,
+                    payload.branch_ids,
+                    payload.date_start,
+                    payload.date_end_exclusive,
+                )
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(422, "Select confirmed orders and payments in scope.") from exc
     try:
         planner = getattr(request.app.state, "planner_agent", None)
         if planner is None:
@@ -115,6 +145,7 @@ def create_run(
                 llm_client=create_llm_client(settings),
                 read_backend=SqliteReadBackend(
                     settings.resolved_db_path,
+                    selection=selection,
                     rules_path=settings.resolved_config_dir / "business_rules.yaml",
                 ),
                 policy_service=policy_service,
@@ -123,6 +154,7 @@ def create_run(
         raise HTTPException(status_code=503, detail="Run planner is unavailable.") from exc
 
     harness = ExecutionHarness(
+        settings=settings,
         db_path=settings.resolved_db_path,
         planner=planner,
         policy_service=policy_service,
@@ -134,6 +166,9 @@ def create_run(
         outcome = harness.prepare(
             principal,
             query=payload.query,
+            parent_run_id=parent_run_id,
+            import_ids=payload.import_ids,
+            selection=selection,
             explicit_branch_ids=payload.branch_ids,
             explicit_date_start=payload.date_start,
             explicit_date_end_exclusive=payload.date_end_exclusive,
@@ -151,7 +186,7 @@ def create_run(
         run_id=outcome.run_id,
         status=outcome.status,
         revision=outcome.revision,
-        parent_run_id=outcome.parent_run_id,
+        parent_run_id=parent_run_id or outcome.parent_run_id,
     )
 
 
@@ -185,6 +220,7 @@ def list_runs(
                 created_by=row["requester_id"],
                 created_at=datetime.fromisoformat(row["created_at"]),
                 change_count=row["change_count"],
+                allocated_vnd=allocated(RunOutcome.model_validate_json(row["outcome_json"])),
             )
             for row in rows[:limit]
         ],
@@ -198,8 +234,8 @@ def list_runs(
     responses=RUN_RESPONSES,
     summary="Fetch full run outcome (status, plan, violations, trace, diff, edits, receipt)",
 )
-def get_run(outcome: RunOutcome = Depends(_require_run_outcome)) -> RunDetailResponse:
-    return RunDetailResponse.model_validate(outcome.model_dump())
+def get_run(view: RunView = Depends(run_view)) -> RunDetailResponse:
+    return view.detail()
 
 
 @router.post(
@@ -208,11 +244,36 @@ def get_run(outcome: RunOutcome = Depends(_require_run_outcome)) -> RunDetailRes
     responses=STANDARD_ERROR_RESPONSES,
     summary="Create a new linked run from refreshed baseline after drift or eligible review",
 )
-def retry_run(run_id: str) -> RetryRunResponse:
-    _ = run_id
-    raise ServiceNotReadyError(
-        "POST /api/v1/runs/{run_id}/retry", owner="BE4", planned_sprint="S3 BE-12"
+def retry_run(
+    request: Request,
+    view: RunView = Depends(run_view),
+    principal: Principal = Depends(require_roles(Role.REQUESTER)),
+    settings: AppSettings = Depends(get_settings),
+    policy_service: PolicyService = Depends(get_policy_service),
+    simulation_service: SimulationService = Depends(get_simulation_service),
+    execution_service: ExecutionService = Depends(get_execution_service),
+) -> RetryRunResponse:
+    if view.record.requester_id != principal.user_id:
+        raise HTTPException(403, "Only the original requester can replan.")
+    if not view.payload or view.run.status not in (
+        RunStatus.DRIFTED,
+        RunStatus.NEEDS_REVIEW,
+        RunStatus.ROLLED_BACK,
+        RunStatus.FAILED,
+    ):
+        raise HTTPException(409, "Run cannot be retried.")
+    child = _prepare(
+        CreateRunRequest.model_validate(view.payload),
+        request,
+        f"retry:{view.run.run_id}",
+        principal,
+        settings,
+        policy_service,
+        simulation_service,
+        execution_service,
+        view.run.run_id,
     )
+    return RetryRunResponse(run_id=child.run_id, parent_run_id=view.run.run_id, status=child.status)
 
 
 @router.get(

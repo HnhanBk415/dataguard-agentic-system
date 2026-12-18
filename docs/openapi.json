@@ -175,6 +175,32 @@
         "title": "ApprovalDecisionResponse",
         "type": "object"
       },
+      "ApprovalInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "approver_id": {
+            "title": "Approver Id",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approver_id",
+          "decided_at",
+          "expires_at"
+        ],
+        "title": "ApprovalInfo",
+        "type": "object"
+      },
       "AtomicGroup": {
         "additionalProperties": false,
         "description": "Group of actions that must succeed or be deferred/removed together.",
@@ -215,7 +241,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -990,6 +1015,19 @@
         "title": "EvidenceRelation",
         "type": "string"
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "HealthResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1570,11 +1608,25 @@
             "title": "Basis",
             "type": "string"
           },
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Branch Ids",
+            "type": "array"
+          },
           "evidence_ids": {
             "items": {
               "type": "string"
             },
             "title": "Evidence Ids",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
             "type": "array"
           },
           "format": {
@@ -1595,6 +1647,27 @@
               }
             ],
             "title": "Markdown"
+          },
+          "plan_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Revision"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommitReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "run_id": {
             "title": "Run Id",
@@ -1884,8 +1957,35 @@
       },
       "RunDetailResponse": {
         "additionalProperties": false,
-        "description": "Canonical GET /api/v1/runs/{run_id} response shape.",
         "properties": {
+          "allocated_vnd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated Vnd"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Branch Ids",
+            "type": "array"
+          },
           "cases": {
             "items": {
               "$ref": "#/components/schemas/DiscrepancyCaseSummary"
@@ -1893,12 +1993,73 @@
             "title": "Cases",
             "type": "array"
           },
+          "clarifications": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Clarifications",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "data_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version"
+          },
+          "date_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date End"
+          },
+          "date_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Start"
+          },
           "diff": {
             "items": {
               "$ref": "#/components/schemas/RowChange"
             },
             "title": "Diff",
             "type": "array"
+          },
+          "original_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Query"
           },
           "package_hash": {
             "anyOf": [
@@ -1931,6 +2092,17 @@
                 "type": "null"
               }
             ]
+          },
+          "policy_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Version"
           },
           "receipt": {
             "anyOf": [
@@ -1977,6 +2149,17 @@
             "title": "Unresolved Goals",
             "type": "array"
           },
+          "unresolved_vnd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unresolved Vnd"
+          },
           "violations": {
             "items": {
               "$ref": "#/components/schemas/Violation"
@@ -1987,7 +2170,10 @@
         },
         "required": [
           "run_id",
-          "status"
+          "status",
+          "created_by",
+          "created_at",
+          "branch_ids"
         ],
         "title": "RunDetailResponse",
         "type": "object"
@@ -2013,6 +2199,17 @@
       "RunListItem": {
         "additionalProperties": false,
         "properties": {
+          "allocated_vnd": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated Vnd"
+          },
           "change_count": {
             "anyOf": [
               {
@@ -2444,6 +2641,46 @@
         "title": "TraceEvent",
         "type": "object"
       },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
       "VersionStamp": {
         "additionalProperties": false,
         "description": "Immutable version vector pinning baseline state across policy, simulation, and commit.",
@@ -2642,6 +2879,63 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/activity": {
+      "get": {
+        "operationId": "activity_api_v1_activity_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activity",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/approvals/inbox": {
+      "get": {
+        "operationId": "inbox_api_v1_approvals_inbox_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Inbox",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/dashboard/summary": {
+      "get": {
+        "operationId": "dashboard_api_v1_dashboard_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Dashboard",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "health_check_api_v1_health_get",
@@ -3415,7 +3709,7 @@
         ]
       },
       "post": {
-        "description": "Uses scoped canonical ledger data. Leave import_ids empty until import selection is supported by the planner and verification pipeline.",
+        "description": "Use confirmed imports or the scoped canonical ledger when none are selected.",
         "operationId": "create_run_api_v1_runs_post",
         "parameters": [
           {
@@ -3903,6 +4197,46 @@
         ]
       }
     },
+    "/api/v1/runs/{run_id}/commit-preview": {
+      "get": {
+        "operationId": "preview_api_v1_runs__run_id__commit_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/runs/{run_id}/decision": {
       "post": {
         "description": "Record an immutable human approval or rejection bound to exact package_hash.",
@@ -4012,19 +4346,19 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
+            "name": "evidence_id",
             "required": true,
             "schema": {
-              "title": "Run Id",
+              "title": "Evidence Id",
               "type": "string"
             }
           },
           {
             "in": "path",
-            "name": "evidence_id",
+            "name": "run_id",
             "required": true,
             "schema": {
-              "title": "Evidence Id",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -4209,6 +4543,95 @@
         ]
       }
     },
+    "/api/v1/runs/{run_id}/plans": {
+      "get": {
+        "operationId": "plans_api_v1_runs__run_id__plans_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plans",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/plans/{revision}": {
+      "get": {
+        "operationId": "plan_detail_api_v1_runs__run_id__plans__revision__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan Detail",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/runs/{run_id}/plans/{rev}/diff": {
       "get": {
         "operationId": "get_plan_diff_api_v1_runs__run_id__plans__rev__diff_get",
@@ -4308,6 +4731,46 @@
         "summary": "Fetch scoped predicted or committed before-after row diff for a plan revision",
         "tags": [
           "diff"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/reconciliation": {
+      "get": {
+        "operationId": "reconciliation_api_v1_runs__run_id__reconciliation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconciliation",
+        "tags": [
+          "workspace"
         ]
       }
     },
@@ -4412,6 +4875,55 @@
           }
         },
         "summary": "Fetch deterministic reconciliation report (committed or explicitly labeled simulated)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/report/files/{name}": {
+      "get": {
+        "operationId": "report_file_api_v1_runs__run_id__report_files__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report File",
         "tags": [
           "reports"
         ]

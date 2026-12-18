@@ -37,7 +37,12 @@ def test_health_endpoint_ready_with_seeded_db_and_no_secrets(tmp_path: Path) -> 
     assert body["db_reachable"] is True
     assert body["schema_version"] == "domain-0001"
     assert "domain/0001_initial_domain.sql" in body["applied_migrations"]
-    assert len(body["endpoints"]) == 19
+    assert len(body["endpoints"]) == 29
+    assert {e["path"] for e in body["endpoints"]} == {
+        f"{method.upper()} {path}"
+        for path, methods in client.app.openapi()["paths"].items()
+        for method in methods
+    }
 
     # Ensure zero secrets leak in health response
     raw_text = response.text.lower()
@@ -75,6 +80,11 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
 
     for method, url, kwargs in cases:
         res = client.request(method, url, **kwargs)
+        if "/matches/confirm" not in url:
+            assert res.status_code == 401
+            assert res.json()["code"] == "UNAUTHORIZED"
+            assert res.json()["request_id"] and res.json()["message"]
+            continue
         assert res.status_code == 501, f"{method} {url} returned {res.status_code}: {res.text}"
         err = res.json()
         assert err["code"] == "NOT_IMPLEMENTED"
@@ -205,6 +215,7 @@ def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None
         conn.close()
 
     with TestClient(create_app(settings)) as client:
+
         def session(username: str) -> dict[str, str]:
             response = client.post(
                 "/api/v1/session", json={"username": username, "password": "dataguard-demo-2026"}
@@ -218,7 +229,22 @@ def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None
         requester = session("accountant_a")
         detail = client.get(path, headers=requester)
         assert detail.status_code == 200
-        assert detail.json() == outcome.model_dump(mode="json")
+        assert detail.json() == {
+            **outcome.model_dump(mode="json"),
+            "created_by": "acc_branch_ab",
+            "created_at": detail.json()["created_at"],
+            "branch_ids": ["A", "B"],
+            "approval": None,
+            "allocated_vnd": 0,
+            "unresolved_vnd": None,
+            "date_start": None,
+            "date_end": None,
+            "original_query": None,
+            "data_version": None,
+            "policy_version": None,
+            "clarifications": [],
+        }
+        assert detail.json()["created_at"]
         trace = client.get(f"{path}/trace", headers=requester)
         assert trace.status_code == 200
         assert trace.json()["events"] == detail.json()["trace"]
@@ -226,9 +252,10 @@ def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None
 
         manager = session("manager_a")
         assert client.get("/api/v1/runs", headers=manager).json()["items"] == []
-        assert client.get("/api/v1/runs?mine=true", headers=requester).json()["items"][0][
-            "run_id"
-        ] == outcome.run_id
+        assert (
+            client.get("/api/v1/runs?mine=true", headers=requester).json()["items"][0]["run_id"]
+            == outcome.run_id
+        )
         for suffix in ("", "/trace"):
             inaccessible = client.get(f"{path}{suffix}", headers=manager)
             missing = client.get(f"/api/v1/runs/MISSING{suffix}", headers=manager)

@@ -39,19 +39,26 @@ _NOTE_KEYS = ("reference_note", "noi_dung", "memo")  # mapping aliases for the n
 # the stored +07:00 offsets into one instant, so string comparison is never used.
 _ORDERS = """SELECT * FROM orders WHERE tenant_id = :tenant
   AND branch_id IN (SELECT value FROM json_each(:branches))
-  AND julianday(order_date) >= julianday(:start) AND julianday(order_date) < julianday(:end)"""
+  AND julianday(order_date) >= julianday(:start) AND julianday(order_date) < julianday(:end)
+  AND (:orders IS NULL OR order_id IN (SELECT value FROM json_each(:orders)))"""
 _PAYMENTS = """SELECT * FROM payments WHERE tenant_id = :tenant
   AND branch_scope IN (SELECT value FROM json_each(:branches))
-  AND julianday(occurred_at) >= julianday(:start) AND julianday(occurred_at) < julianday(:end)"""
+  AND julianday(occurred_at) >= julianday(:start) AND julianday(occurred_at) < julianday(:end)
+  AND (:payments IS NULL OR payment_id IN (SELECT value FROM json_each(:payments)))"""
 _EVIDENCE = f"""SELECT e.* FROM evidence e WHERE e.tenant_id = :tenant
+  AND (:evidence IS NULL OR e.evidence_id IN (SELECT value FROM json_each(:evidence)))
   AND NOT EXISTS (SELECT 1 FROM json_each(e.branch_scope_json) b
                   WHERE b.value NOT IN (SELECT value FROM json_each(:branches)))
   AND (e.order_id IS NULL OR e.order_id IN (SELECT order_id FROM ({_ORDERS})))
   AND (e.payment_id IS NULL OR e.payment_id IN (SELECT payment_id FROM ({_PAYMENTS})))"""
 
 
-def _params(scope: TaskScope) -> dict[str, str]:
+def _params(scope: TaskScope, selection: dict | None = None) -> dict:
     return {
+        **{
+            k: json.dumps(selection[k]) if selection else None
+            for k in ("orders", "payments", "evidence", "records")
+        },
         "tenant": scope.tenant_id,
         "branches": json.dumps(sorted(scope.branch_ids)),
         "start": scope.date_start.isoformat(),
@@ -66,7 +73,14 @@ def _page(limit: int, offset: int) -> tuple[int, int]:
 class SqliteReadBackend:
     """One adapter for MCP reads and domain reads. Pass `conn` to reuse a snapshot."""
 
-    def __init__(self, db_path: Path | str | None = None, *, rules_path: Path | None = None):
+    def __init__(
+        self,
+        db_path: Path | str | None = None,
+        *,
+        rules_path: Path | None = None,
+        selection: dict | None = None,
+    ):
+        self.selection = selection
         self._db_path = Path(db_path) if db_path is not None else None
         self._rules_path = rules_path
 
@@ -107,12 +121,15 @@ class SqliteReadBackend:
                           i.mapping_version, i.mapping_status, i.row_count
                    FROM imports i WHERE i.tenant_id = :tenant
                      AND (:import_id IS NULL OR i.import_id = :import_id)
+                     AND (:records IS NULL OR EXISTS (SELECT 1 FROM source_records x
+                         WHERE x.import_id=i.import_id AND x.source_record_id IN
+                         (SELECT value FROM json_each(:records))))
                      AND EXISTS (SELECT 1 FROM source_records s WHERE s.import_id = i.import_id)
                      AND NOT EXISTS (SELECT 1 FROM source_records s
                        WHERE s.import_id = i.import_id AND (s.branch_id IS NULL OR s.branch_id
                          NOT IN (SELECT value FROM json_each(:branches))))
                    ORDER BY i.import_id""",
-                {**_params(scope), "import_id": import_id},
+                {**_params(scope, self.selection), "import_id": import_id},
             ).fetchall()
             imports = []
             for row in rows:
@@ -139,7 +156,7 @@ class SqliteReadBackend:
                 f"""SELECT order_id, tenant_id, branch_id, order_date, amount_vnd, currency,
                           payment_status, row_version FROM ({_ORDERS})
                     ORDER BY order_date, order_id LIMIT :size OFFSET :skip""",
-                {**_params(scope), "size": size, "skip": skip},
+                {**_params(scope, self.selection), "size": size, "skip": skip},
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -159,14 +176,18 @@ class SqliteReadBackend:
                           p.branch_scope, p.amount_vnd, p.currency, p.effective_status,
                           p.occurred_at, p.source_version,
                           (SELECT COUNT(*) FROM payment_source_links l
-                           WHERE l.payment_id = p.payment_id) AS source_row_count,
+                           WHERE l.payment_id = p.payment_id
+                    AND (:records IS NULL OR l.source_record_id IN
+                        (SELECT value FROM json_each(:records)))) AS source_row_count,
                           (SELECT s.raw_payload_json FROM payment_source_links l
                            JOIN source_records s USING (source_record_id)
                            WHERE l.payment_id = p.payment_id
+                    AND (:records IS NULL OR l.source_record_id IN
+                        (SELECT value FROM json_each(:records)))
                            ORDER BY s.row_number LIMIT 1) AS raw
                    FROM ({_PAYMENTS}) p ORDER BY p.occurred_at, p.payment_id
                    LIMIT :size OFFSET :skip""",
-                {**_params(scope), "size": size, "skip": skip},
+                {**_params(scope, self.selection), "size": size, "skip": skip},
             ).fetchall()
         result = []
         for row in rows:
@@ -184,7 +205,7 @@ class SqliteReadBackend:
     ) -> dict[str, Any]:
         """Open discrepancies derived from stored evidence and allocations in scope."""
         with self._read(conn, principal, scope) as db:
-            cases = _cases(db, scope)
+            cases = _cases(db, scope, self.selection)
         counts = Counter(c["discrepancy_type"] for c in cases)
         return {"cases": cases, "summary": {"case_count": len(cases), "by_type": dict(counts)}}
 
@@ -202,7 +223,7 @@ class SqliteReadBackend:
                       OR evidence_id IN (SELECT value FROM json_each(:ids))
                     ORDER BY evidence_id LIMIT {MAX_LIMIT}""",
                 {
-                    **_params(scope),
+                    **_params(scope, self.selection),
                     "ids": None if evidence_ids is None else json.dumps(evidence_ids),
                 },
             ).fetchall()
@@ -231,7 +252,7 @@ class SqliteReadBackend:
                      AND e.amount_bound_vnd IS NOT NULL AND p.effective_status = 'Confirmed'
                      AND p.branch_scope = o.branch_id AND p.currency = o.currency
                    GROUP BY e.payment_id, e.order_id ORDER BY e.payment_id, e.order_id""",
-                {**_params(scope), "ok": json.dumps(_ALLOCATABLE)},
+                {**_params(scope, self.selection), "ok": json.dumps(_ALLOCATABLE)},
             ).fetchall()
         return [
             EligibleLink(
@@ -269,7 +290,7 @@ class SqliteReadBackend:
         scope: TaskScope,
     ) -> dict[str, Any]:
         with self._read(conn, principal, scope) as db:
-            params = _params(scope)
+            params = _params(scope, self.selection)
             orders = db.execute(
                 f"SELECT payment_status, COUNT(*), COALESCE(SUM(amount_vnd), 0) FROM ({_ORDERS}) "
                 "GROUP BY payment_status",
@@ -287,7 +308,7 @@ class SqliteReadBackend:
                 params,
             ).fetchone()[0]
             version = db.execute("SELECT data_version FROM system_state WHERE id = 1").fetchone()
-            cases = _cases(db, scope)
+            cases = _cases(db, scope, self.selection)
         return {
             "basis": "COMMITTED_STATE",
             "data_version": version[0] if version else 0,
@@ -363,12 +384,14 @@ def _case(kind: str, branch: str, amount: int, evidence: list[str], **ids: str |
     }
 
 
-def _cases(db: sqlite3.Connection, scope: TaskScope) -> list[dict[str, Any]]:
+def _cases(
+    db: sqlite3.Connection, scope: TaskScope, selection: dict | None = None
+) -> list[dict[str, Any]]:
     """Detection only: these are not review_cases rows and nothing is written.
 
     Replaced by the reconciliation engine (BE-01B branches 6-9) once it lands.
     """
-    params = {**_params(scope), "ok": json.dumps(_ALLOCATABLE)}
+    params = {**_params(scope, selection), "ok": json.dumps(_ALLOCATABLE)}
     cases = []
     for o in db.execute(
         f"""SELECT o.order_id, o.branch_id, o.amount_vnd, o.payment_status,
@@ -387,7 +410,9 @@ def _cases(db: sqlite3.Connection, scope: TaskScope) -> list[dict[str, Any]]:
     for p in db.execute(
         f"""SELECT p.payment_id, p.branch_scope, p.amount_vnd, p.effective_status,
                    (SELECT COUNT(*) FROM payment_source_links l
-                    WHERE l.payment_id = p.payment_id) AS n_rows,
+                    WHERE l.payment_id = p.payment_id
+                    AND (:records IS NULL OR l.source_record_id IN
+                        (SELECT value FROM json_each(:records)))) AS n_rows,
                    (SELECT json_group_array(e.evidence_id) FROM ({_EVIDENCE}) e
                     WHERE e.payment_id = p.payment_id) AS ids,
                    (SELECT COUNT(*) FROM ({_EVIDENCE}) e WHERE e.payment_id = p.payment_id

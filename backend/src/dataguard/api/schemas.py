@@ -166,8 +166,25 @@ class CreateRunResponse(StrictModel):
     parent_run_id: str | None = None
 
 
+class ApprovalInfo(StrictModel):
+    approver_id: str
+    decided_at: datetime
+    expires_at: datetime
+
+
 class RunDetailResponse(RunOutcome):
-    """Canonical GET /api/v1/runs/{run_id} response shape."""
+    created_by: str
+    created_at: datetime
+    branch_ids: list[str]
+    original_query: str | None = None
+    date_start: str | None = None
+    date_end: str | None = None
+    approval: ApprovalInfo | None = None
+    allocated_vnd: int | None = None
+    unresolved_vnd: int | None = None
+    data_version: int | None = None
+    policy_version: str | None = None
+    clarifications: list[dict] = Field(default_factory=list)
 
 
 class RunListItem(StrictModel):
@@ -177,6 +194,7 @@ class RunListItem(StrictModel):
     created_by: str
     created_at: datetime
     change_count: StrictInt | None = None
+    allocated_vnd: int | None = None
 
 
 class RunListResponse(StrictModel):
@@ -275,6 +293,10 @@ class ReportResponse(StrictModel):
     unresolved_cases: list[DiscrepancyCaseSummary] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     markdown: str | None = None
+    receipt: CommitReceipt | None = None
+    branch_ids: list[str] = Field(default_factory=list)
+    plan_revision: int | None = None
+    files: list[str] = Field(default_factory=list)
 
 
 # --- Audit (BE2 S2) ---

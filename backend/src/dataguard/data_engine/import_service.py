@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from uuid import uuid4
 
+from dataguard.api.schemas import ConfirmMappingRequest
 from dataguard.core.base import canonical_json, utc_now
 from dataguard.core.evidence import SourceLocator
 from dataguard.core.policy_model import Principal, Role
@@ -14,7 +15,7 @@ from dataguard.evidence.graph import RecordNode, provenance_edges, record_edges
 
 from .fingerprint import import_fingerprint
 from .loaders import LoadedSource, LoadedTable, SourceType, load_source
-from .mapping_store import read_mapping, record_import_schema
+from .mapping_store import confirm_in_transaction, read_mapping, record_import_schema
 from .normalize import PaymentCandidate, deduplicate_payments, normalize_row, normalize_timestamp
 
 
@@ -228,12 +229,16 @@ def materialize_import(
     import_id: str,
     data: bytes,
     source_type: SourceType,
+    *,
+    confirmation: ConfirmMappingRequest | None = None,
 ) -> ImportResult:
     """Use the original bytes from intake. All records, links and the receipt commit together."""
     _writer(conn, principal)
     source = load_source(data, source_type)
     conn.execute("BEGIN IMMEDIATE")
     with conn:
+        if confirmation is not None:
+            confirm_in_transaction(conn, import_id, principal, confirmation)
         saved = read_mapping(conn, import_id, principal)
         mapping = saved.mapping
         schema = conn.execute(

@@ -48,6 +48,7 @@ class PlannerResult(StrictModel):
     """Typed outcome emitted by the LangGraph planner (never executes writes)."""
 
     status: PlannerStatus
+    context_bundle: ScopedContextBundle | None = None
     intent: TaskIntent | None = None
     scope: TaskScope | None = None
     plan: Plan | None = None
@@ -211,14 +212,13 @@ def _validate_proposal_to_plan(
         return None, violations
 
     atomic_groups = [
-        AtomicGroup(group_id=g.group_id, action_ids=g.action_ids)
-        for g in proposal.atomic_groups
+        AtomicGroup(group_id=g.group_id, action_ids=g.action_ids) for g in proposal.atomic_groups
     ]
     try:
         plan = Plan(
             plan_id=_plan_id_for_scope(scope),
             task_id=scope.task_id,
-            revision=0,
+            revision=1,
             goal_refs=[g.goal_id for g in scope.goals],
             actions=validated_actions,
             atomic_groups=atomic_groups,
