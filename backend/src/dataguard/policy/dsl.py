@@ -316,7 +316,7 @@ def evaluate_arg_constraint(
     return (False, f"Unsupported operator '{op}' on argument '{constraint.arg}'.")
 
 
-RULE_ID_PATTERN = re.compile(r"^[A-Z0-9_]{3,64}$")
+RULE_ID_PATTERN = re.compile(r"^[A-Z0-9_-]{3,64}$")
 MAX_RULE_AST_DEPTH = 10
 ALLOWED_RULE_AST_OPS: frozenset[str] = frozenset(
     {
@@ -560,3 +560,82 @@ def validate_rule_expression_ast(
 
     _walk(expression_ast, 1, "expression_ast")
     return errors
+
+
+_TEXT_SUM_LE_RE = re.compile(
+    r"^\s*sum\(\s*([a-zA-Z_][a-zA-Z0-9_]*)(?:\[[^\]]+\])?\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\)"
+    r"\s*<=\s*([a-zA-Z_][a-zA-Z0-9_]*)(?:\[[^\]]+\])?\.([a-zA-Z_][a-zA-Z0-9_]*)\s*$"
+)
+_TEXT_CMP_RE = re.compile(
+    r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)(?:\[[^\]]+\])?\.([a-zA-Z_][a-zA-Z0-9_]*)"
+    r"\s*(<=|>=|==|!=|<|>)\s*(.+?)\s*$"
+)
+_CMP_OP_MAP: dict[str, str] = {
+    "<=": "le",
+    ">=": "ge",
+    "==": "eq",
+    "!=": "neq",
+    "<": "lt",
+    ">": "gt",
+}
+_COLLECTION_TABLE_ALIAS: dict[str, str] = {
+    "allocations": "payment_allocations",
+    "payment_allocations": "payment_allocations",
+    "orders": "orders",
+    "payments": "payments",
+    "review_cases": "review_cases",
+    "settlement_records": "settlement_records",
+    "evidence": "evidence",
+}
+
+
+def parse_rule_expression_text(expression_text: str) -> dict[str, Any]:
+    """Compile a safe text rule expression (Figma 6.4) into a typed Rule AST dict."""
+    cleaned = expression_text.strip()
+    if not cleaned:
+        raise ValueError("expression_text must not be empty.")
+    if _SQL_FRAGMENT_RE.search(cleaned) or _CODE_FRAGMENT_RE.search(cleaned):
+        raise ValueError("expression_text contains forbidden raw SQL or code fragments.")
+
+    m_sum = _TEXT_SUM_LE_RE.match(cleaned)
+    if m_sum:
+        coll, field, rhs_tbl, rhs_field = m_sum.groups()
+        norm_tbl = _COLLECTION_TABLE_ALIAS.get(coll, coll)
+        norm_rhs = _COLLECTION_TABLE_ALIAS.get(rhs_tbl, rhs_tbl)
+        return {
+            "op": "sum_le",
+            "collection": coll,
+            "field": f"{norm_tbl}.{field}",
+            "limit": f"{norm_rhs}.{rhs_field}",
+        }
+
+    m_cmp = _TEXT_CMP_RE.match(cleaned)
+    if m_cmp:
+        lhs_tbl, lhs_field, op_sym, rhs_raw = m_cmp.groups()
+        norm_lhs = _COLLECTION_TABLE_ALIAS.get(lhs_tbl, lhs_tbl)
+        rhs_val: Any
+        if re.fullmatch(r"-?\d+", rhs_raw):
+            rhs_val = int(rhs_raw)
+        else:
+            m_rhs = re.fullmatch(
+                r"([a-zA-Z_][a-zA-Z0-9_]*)(?:\[[^\]]+\])?\.([a-zA-Z_][a-zA-Z0-9_]*)",
+                rhs_raw,
+            )
+            if m_rhs:
+                rt, rf = m_rhs.groups()
+                rhs_val = {
+                    "op": "field_ref",
+                    "table": _COLLECTION_TABLE_ALIAS.get(rt, rt),
+                    "field": rf,
+                }
+            else:
+                rhs_val = rhs_raw.strip("'\"")
+        return {
+            "op": _CMP_OP_MAP[op_sym],
+            "left": {"op": "field_ref", "table": norm_lhs, "field": lhs_field},
+            "right": rhs_val,
+        }
+
+    raise ValueError(
+        "Unsupported rule expression syntax; expected comparison or sum(...) <= limit."
+    )

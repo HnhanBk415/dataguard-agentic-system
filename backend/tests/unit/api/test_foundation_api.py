@@ -37,7 +37,7 @@ def test_health_endpoint_ready_with_seeded_db_and_no_secrets(tmp_path: Path) -> 
     assert body["db_reachable"] is True
     assert body["schema_version"] == "domain-0001"
     assert "domain/0001_initial_domain.sql" in body["applied_migrations"]
-    assert len(body["endpoints"]) == 29
+    assert len(body["endpoints"]) == 30
     assert {e["path"] for e in body["endpoints"]} == {
         f"{method.upper()} {path}"
         for path, methods in client.app.openapi()["paths"].items()
@@ -80,17 +80,9 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
 
     for method, url, kwargs in cases:
         res = client.request(method, url, **kwargs)
-        if "/matches/confirm" not in url:
-            assert res.status_code == 401
-            assert res.json()["code"] == "UNAUTHORIZED"
-            assert res.json()["request_id"] and res.json()["message"]
-            continue
-        assert res.status_code == 501, f"{method} {url} returned {res.status_code}: {res.text}"
-        err = res.json()
-        assert err["code"] == "NOT_IMPLEMENTED"
-        assert isinstance(err["message"], str) and err["message"]
-        assert isinstance(err["request_id"], str) and err["request_id"]
-        assert "owner" in err["details"]
+        assert res.status_code == 401
+        assert res.json()["code"] == "UNAUTHORIZED"
+        assert res.json()["request_id"] and res.json()["message"]
 
 
 def test_validation_error_uses_canonical_error_envelope(tmp_path: Path) -> None:

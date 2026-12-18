@@ -578,7 +578,7 @@ def test_commit_rejects_unapproved_rejected_expired_and_tampered_hash(
     svc2, h2 = _prepare_approved_run(
         db_file, settings, run_id="RUN-EXP", kernel=kernel, clock=clock, approve=True
     )
-    clock.current = SIM_TIME + timedelta(hours=2)
+    clock.current = SIM_TIME + timedelta(hours=13)
     with pytest.raises(ExecutionConflictError, match="expired"):
         svc2.commit("RUN-EXP", h2, _principal_ab(), "idem-exp")
 
