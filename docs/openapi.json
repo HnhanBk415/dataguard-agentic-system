@@ -2907,6 +2907,7 @@
     },
     "/api/v1/rules/validate": {
       "post": {
+        "description": "Validate a proposed typed rule AST; never activates rules at runtime.",
         "operationId": "validate_rule_api_v1_rules_validate_post",
         "requestBody": {
           "content": {
@@ -3199,6 +3200,7 @@
     },
     "/api/v1/runs/{run_id}/audit": {
       "get": {
+        "description": "Return scoped immutable audit timeline, receipt, and cryptographic verification status.",
         "operationId": "get_run_audit_api_v1_runs__run_id__audit_get",
         "parameters": [
           {
@@ -3383,6 +3385,7 @@
     },
     "/api/v1/runs/{run_id}/commit": {
       "post": {
+        "description": "Revalidate live authority and state drift, then atomically commit approved diff.",
         "operationId": "commit_run_api_v1_runs__run_id__commit_post",
         "parameters": [
           {
@@ -3495,6 +3498,7 @@
     },
     "/api/v1/runs/{run_id}/decision": {
       "post": {
+        "description": "Record an immutable human approval or rejection bound to exact package_hash.",
         "operationId": "decide_run_api_v1_runs__run_id__decision_post",
         "parameters": [
           {

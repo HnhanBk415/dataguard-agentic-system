@@ -785,6 +785,7 @@ class PolicyEnforcer:
             )
 
         all_violations: list[Violation] = []
+        required_goal_ids = {g.goal_id for g in scope.goals if g.required}
         tracker = CumulativeBudgetTracker(policy.budgets)
         linked_payments_by_order: dict[str, set[str]] = {}
         if _table_exists(conn, "payment_allocations"):
@@ -808,6 +809,9 @@ class PolicyEnforcer:
                 continue
 
             # Write action enforcement
+            is_optional_non_required = action.optional and not bool(
+                set(action.goal_ids) & required_goal_ids
+            )
             try:
                 write_tool = WriteToolName(action.tool)
             except ValueError:
@@ -817,8 +821,18 @@ class PolicyEnforcer:
                         stage=ViolationStage.POLICY,
                         action_id=action.action_id,
                         rule_id="WRITE_TOOL_ENUM_GUARD",
-                        repairable=False,
-                        sanitized_detail=f"Unsupported write tool '{action.tool}'.",
+                        repairable=is_optional_non_required,
+                        allowed_repair_ops=(
+                            [EditOp.REMOVE] if is_optional_non_required else []
+                        ),
+                        sanitized_detail=(
+                            f"Unsupported write tool '{action.tool}'."
+                            + (
+                                " Optional non-required node may only be removed."
+                                if is_optional_non_required
+                                else ""
+                            )
+                        ),
                     )
                 )
                 continue
@@ -828,18 +842,26 @@ class PolicyEnforcer:
                     str(action.args["order_id"]), set()
                 ).add(str(action.args["payment_id"]))
 
-            table_violations = self._check_contract_tables_and_fields(action, policy)
-            all_violations.extend(table_violations)
-
-            caller_arg_violations = self._check_caller_scope_args(
-                action.args, scope, action_id=action.action_id
+            action_violations: list[Violation] = []
+            action_violations.extend(self._check_contract_tables_and_fields(action, policy))
+            action_violations.extend(
+                self._check_caller_scope_args(action.args, scope, action_id=action.action_id)
             )
-            all_violations.extend(caller_arg_violations)
 
             resolved_branches, db_violations = self._resolve_actual_db_targets(
                 action, policy, scope, conn
             )
-            all_violations.extend(db_violations)
+            action_violations.extend(db_violations)
+
+            has_scope_leak_risk = any(
+                v.code
+                in (
+                    ViolationCode.BRANCH_OUT_OF_SCOPE,
+                    ViolationCode.TENANT_OUT_OF_SCOPE,
+                    ViolationCode.DATE_OUT_OF_SCOPE,
+                )
+                for v in action_violations
+            )
 
             target_branches = resolved_branches if resolved_branches else list(scope.branch_ids)
             _ok, rule_violations = evaluate_policy_rules(
@@ -850,9 +872,9 @@ class PolicyEnforcer:
                 target_branches=target_branches,
                 has_evidence=bool(action.evidence_ids),
                 action_id=action.action_id,
-                optional=action.optional,
+                optional=is_optional_non_required,
             )
-            all_violations.extend(rule_violations)
+            action_violations.extend(rule_violations)
 
             ev_violations = verify_action_evidence(
                 action,
@@ -861,7 +883,32 @@ class PolicyEnforcer:
                 conn,
                 linked_payments_by_order=linked_payments_by_order,
             )
-            all_violations.extend(ev_violations)
+            action_violations.extend(ev_violations)
+
+            # Classify policy violations on optional non-required actions as REMOVE-only
+            # whenever zero cross-branch/tenant/date leak occurred.
+            if is_optional_non_required and not has_scope_leak_risk:
+                normalized: list[Violation] = []
+                for v in action_violations:
+                    if not v.repairable and v.code not in (
+                        ViolationCode.BRANCH_OUT_OF_SCOPE,
+                        ViolationCode.TENANT_OUT_OF_SCOPE,
+                        ViolationCode.DATE_OUT_OF_SCOPE,
+                        ViolationCode.PROVENANCE_VIOLATION,
+                    ):
+                        normalized.append(
+                            v.model_copy(
+                                update={
+                                    "repairable": True,
+                                    "allowed_repair_ops": [EditOp.REMOVE],
+                                }
+                            )
+                        )
+                    else:
+                        normalized.append(v)
+                action_violations = normalized
+
+            all_violations.extend(action_violations)
 
             all_violations.extend(tracker.record_plan_action(action))
 

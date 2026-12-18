@@ -13,7 +13,6 @@ from dataguard.core.policy_model import (
     PolicyDecision,
     Principal,
     SmtComparisonResult,
-    SmtStatus,
     TaskScope,
 )
 from dataguard.core.settings import AppSettings, load_settings
@@ -23,6 +22,7 @@ from dataguard.policy.budgets import CumulativeBudgetTracker
 from dataguard.policy.capability import verify_action_evidence
 from dataguard.policy.compiler import PolicyCompiler
 from dataguard.policy.enforcer import PolicyEnforcer, evaluate_policy_rules
+from dataguard.policy.smt_compare import compare_policy as smt_compare_policy
 
 # System-managed fields allowed alongside policy.allowed_fields during INSERT/UPDATE
 _SYSTEM_ROW_FIELDS: frozenset[str] = frozenset(
@@ -111,19 +111,11 @@ class DefaultPolicyService:
         parent: EffectivePolicy,
         child: EffectivePolicy,
     ) -> SmtComparisonResult:
-        """Compare child vs parent policy (S1 fail-closed baseline; full Z3 solver in S3 BE-10)."""
-        if child.policy_hash == parent.policy_hash:
-            return SmtComparisonResult(
-                status=SmtStatus.UNSAT,
-                witness=None,
-                reason="Exact policy_hash match; zero escalation.",
-                elapsed_ms=0,
-            )
-        return SmtComparisonResult(
-            status=SmtStatus.UNKNOWN,
-            witness=None,
-            reason="Full Z3 SMT policy non-escalation check scheduled in Sprint 3 BE-10.",
-            elapsed_ms=0,
+        """Formally compare child <= parent via Z3 SMT solver (fail-closed on SAT/UNKNOWN)."""
+        return smt_compare_policy(
+            parent,
+            child,
+            timeout_ms=self._settings.policy_z3_timeout_ms,
         )
 
     def authorize_read(

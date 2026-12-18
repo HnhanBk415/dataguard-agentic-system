@@ -2,7 +2,7 @@
 
 from .budgets import CumulativeBudgetTracker, extract_action_record_keys, snapshot_budget_metrics
 from .capability import verify_action_evidence
-from .compiler import PolicyCompiler, compute_effective_policy_hash
+from .compiler import PolicyCompiler, PolicyEscalationError, compute_effective_policy_hash
 from .dsl import (
     MANDATORY_PROTECTED_TABLES,
     ApprovedBusinessRuleSpec,
@@ -18,6 +18,7 @@ from .dsl import (
 )
 from .enforcer import PolicyEnforcer, evaluate_policy_rules
 from .events import DefaultPolicyService, PolicyEngine
+from .smt_compare import compare_policy
 
 __all__ = [
     "ApprovedBusinessRuleSpec",
@@ -30,6 +31,8 @@ __all__ = [
     "PolicyDSLValidationError",
     "PolicyEnforcer",
     "PolicyEngine",
+    "PolicyEscalationError",
+    "compare_policy",
     "compute_effective_policy_hash",
     "evaluate_arg_constraint",
     "evaluate_policy_rules",

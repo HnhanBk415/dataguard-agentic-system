@@ -13,17 +13,36 @@ from dataguard.core.policy_model import (
     PolicyRule,
     Principal,
     Role,
+    SmtComparisonResult,
+    SmtStatus,
     TaskScope,
 )
 from dataguard.core.settings import AppSettings, load_settings
+from dataguard.core.violation import ViolationCode
 from dataguard.policy.dsl import (
     MANDATORY_PROTECTED_TABLES,
     EnterprisePolicyDocument,
     load_enterprise_policy,
     validate_policy_rule,
 )
+from dataguard.policy.smt_compare import compare_policy
 
 _WRITE_CAPABLE_ROLES: frozenset[Role] = frozenset({Role.REQUESTER, Role.APPROVER, Role.ADMIN})
+
+
+class PolicyEscalationError(ValueError):
+    """Raised when Z3 SMT policy comparison rejects escalation or returns UNKNOWN."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: ViolationCode,
+        smt_result: SmtComparisonResult,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.smt_result = smt_result
 
 
 def _canonical_rule_dict(rule: PolicyRule) -> dict[str, Any]:
@@ -152,7 +171,7 @@ class PolicyCompiler:
             budgets=budgets,
         )
 
-        return EffectivePolicy(
+        compiled = EffectivePolicy(
             policy_id=policy_id,
             version=version,
             policy_hash=policy_hash,
@@ -168,6 +187,70 @@ class PolicyCompiler:
             budgets=budgets,
         )
 
+        # Formal Z3 non-escalation verification against tenant-wide enterprise baseline
+        baseline_branches = sorted(
+            set(effective_branches)
+            | set(principal.branch_ids)
+            | {b for r in doc.rules for b in (r.branches or [])}
+        )
+        baseline_rules = [r.model_copy(deep=True) for r in doc.rules]
+        baseline_hash = compute_effective_policy_hash(
+            policy_id=doc.policy_id,
+            version=doc.version,
+            tenant_id=doc.tenant_id,
+            task_id=None,
+            branch_ids=baseline_branches,
+            date_start=None,
+            date_end_exclusive=None,
+            default_effect=doc.default_effect,
+            rules=baseline_rules,
+            allowed_fields=allowed_fields,
+            protected_tables=protected_tables,
+            budgets=budgets,
+        )
+        baseline = EffectivePolicy(
+            policy_id=doc.policy_id,
+            version=doc.version,
+            policy_hash=baseline_hash,
+            tenant_id=doc.tenant_id,
+            task_id=None,
+            branch_ids=baseline_branches,
+            date_start=None,
+            date_end_exclusive=None,
+            default_effect=doc.default_effect,
+            rules=baseline_rules,
+            allowed_fields=allowed_fields,
+            protected_tables=protected_tables,
+            budgets=budgets,
+        )
+        self._enforce_smt_containment(baseline, compiled)
+        return compiled
+
+    def _enforce_smt_containment(
+        self,
+        parent: EffectivePolicy,
+        child: EffectivePolicy,
+        *,
+        timeout_ms: int | None = None,
+    ) -> SmtComparisonResult:
+        eff_timeout = (
+            self._settings.policy_z3_timeout_ms if timeout_ms is None else int(timeout_ms)
+        )
+        smt_res = compare_policy(parent, child, timeout_ms=eff_timeout)
+        if smt_res.status == SmtStatus.UNSAT:
+            return smt_res
+        if smt_res.status == SmtStatus.SAT:
+            raise PolicyEscalationError(
+                f"Policy escalation rejected by Z3 SMT: {smt_res.reason}",
+                code=ViolationCode.POLICY_ESCALATION_REJECTED,
+                smt_result=smt_res,
+            )
+        raise PolicyEscalationError(
+            f"Policy verification failed closed (UNKNOWN): {smt_res.reason}",
+            code=ViolationCode.POLICY_SMT_UNKNOWN,
+            smt_result=smt_res,
+        )
+
     def restrict_policy(
         self,
         parent: EffectivePolicy,
@@ -178,6 +261,7 @@ class PolicyCompiler:
         extra_deny_rules: list[PolicyRule] | None = None,
         date_start: datetime | None = None,
         date_end_exclusive: datetime | None = None,
+        timeout_ms: int | None = None,
     ) -> EffectivePolicy:
         """Build a tightened child EffectivePolicy from parent (increments version & hash)."""
         if branch_ids is not None:
@@ -248,6 +332,40 @@ class PolicyCompiler:
                 raise ValueError("extra_deny_rules may only contain Effect.DENY rules.")
             validate_policy_rule(deny_rule)
             new_rules.append(deny_rule.model_copy(deep=True))
+
+        probe_hash = compute_effective_policy_hash(
+            policy_id=parent.policy_id,
+            version=parent.version,
+            tenant_id=parent.tenant_id,
+            task_id=parent.task_id,
+            branch_ids=new_branches,
+            date_start=new_date_start,
+            date_end_exclusive=new_date_end,
+            default_effect=Effect.DENY,
+            rules=new_rules,
+            allowed_fields=parent.allowed_fields,
+            protected_tables=parent.protected_tables,
+            budgets=new_budgets,
+        )
+        candidate = EffectivePolicy(
+            policy_id=parent.policy_id,
+            version=parent.version,
+            policy_hash=probe_hash,
+            tenant_id=parent.tenant_id,
+            task_id=parent.task_id,
+            branch_ids=new_branches,
+            date_start=new_date_start,
+            date_end_exclusive=new_date_end,
+            default_effect=Effect.DENY,
+            rules=new_rules,
+            allowed_fields={k: list(v) for k, v in parent.allowed_fields.items()},
+            protected_tables=list(parent.protected_tables),
+            budgets=new_budgets,
+        )
+        self._enforce_smt_containment(parent, candidate, timeout_ms=timeout_ms)
+
+        if probe_hash == parent.policy_hash:
+            return parent.model_copy(deep=True)
 
         next_version = parent.version + 1
         new_hash = compute_effective_policy_hash(
