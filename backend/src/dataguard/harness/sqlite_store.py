@@ -68,6 +68,51 @@ class SqliteRunStore:
     def __init__(self, db_path: Path | str) -> None:
         self._db_path = Path(db_path)
 
+    def list_scoped(
+        self,
+        principal: Principal,
+        *,
+        mine: bool,
+        status: RunStatus | None,
+        cursor: str | None,
+        limit: int,
+    ) -> list[sqlite3.Row]:
+        """Filter before paging. The cursor is anchored only to an accessible run."""
+        with closing(get_connection(self._db_path, read_only=True)) as conn:
+            return conn.execute(
+                """
+                WITH scoped AS (
+                    SELECT run_id, status, requester_id, created_at, outcome_json
+                    FROM workflow_runs
+                    WHERE tenant_id = :tenant
+                      AND (:mine = 0 OR requester_id = :user)
+                      AND (:status IS NULL OR status = :status)
+                      AND json_array_length(branch_ids_json) > 0
+                      AND NOT EXISTS (
+                          SELECT 1 FROM json_each(branch_ids_json) AS branch
+                          WHERE branch.value NOT IN (SELECT value FROM json_each(:branches))
+                      )
+                )
+                SELECT run_id, status, requester_id, created_at,
+                       json_array_length(outcome_json, '$.diff') AS change_count
+                FROM scoped
+                WHERE :cursor IS NULL OR (created_at, run_id) < (
+                    SELECT created_at, run_id FROM scoped WHERE run_id = :cursor
+                )
+                ORDER BY created_at DESC, run_id DESC
+                LIMIT :limit
+                """,
+                {
+                    "tenant": principal.tenant_id,
+                    "user": principal.user_id,
+                    "branches": json.dumps(principal.branch_ids),
+                    "mine": mine,
+                    "status": status.value if status else None,
+                    "cursor": cursor,
+                    "limit": limit,
+                },
+            ).fetchall()
+
     def lookup_idempotent(
         self, principal: Principal, idempotency_key: str, input_hash: str
     ) -> RunRecord | None:

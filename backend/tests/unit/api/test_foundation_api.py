@@ -157,6 +157,16 @@ def test_create_run_persists_replays_and_requires_requester(tmp_path: Path) -> N
         replay = client.post(path, json=payload, headers=failed_headers)
         assert replay.status_code == 200
         assert replay.json()["status"] == "FAILED"
+        first_page = client.get(f"{path}?mine=true&limit=1", headers=headers)
+        assert first_page.status_code == 200
+        list_body = first_page.json()
+        assert list_body["items"][0]["run_id"] == replay.json()["run_id"]
+        assert list_body["next_cursor"] == replay.json()["run_id"]
+        older = client.get(
+            path, params={"cursor": list_body["next_cursor"], "limit": 1}, headers=headers
+        )
+        assert older.json()["items"][0]["run_id"] == result["run_id"]
+        assert older.json()["next_cursor"] is None
     assert planner.calls == 2
 
 
@@ -215,6 +225,10 @@ def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None
         assert trace.json()["status"] == outcome.status.value
 
         manager = session("manager_a")
+        assert client.get("/api/v1/runs", headers=manager).json()["items"] == []
+        assert client.get("/api/v1/runs?mine=true", headers=requester).json()["items"][0][
+            "run_id"
+        ] == outcome.run_id
         for suffix in ("", "/trace"):
             inaccessible = client.get(f"{path}{suffix}", headers=manager)
             missing = client.get(f"/api/v1/runs/MISSING{suffix}", headers=manager)

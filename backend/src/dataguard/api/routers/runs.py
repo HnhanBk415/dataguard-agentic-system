@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
 from dataguard.api.deps import (
     get_execution_service,
@@ -20,10 +21,12 @@ from dataguard.api.schemas import (
     CreateRunResponse,
     RetryRunResponse,
     RunDetailResponse,
+    RunListItem,
+    RunListResponse,
     RunTraceResponse,
 )
 from dataguard.core.base import ServiceNotReadyError
-from dataguard.core.execution import RunOutcome
+from dataguard.core.execution import RunOutcome, RunStatus
 from dataguard.core.interfaces import ExecutionService, PolicyService, SimulationService
 from dataguard.core.policy_model import Principal, Role
 from dataguard.core.settings import AppSettings
@@ -42,6 +45,10 @@ from dataguard.simulation.adapters import (
 router = APIRouter(prefix="/runs", tags=["runs"])
 RUN_RESPONSES = {
     code: response for code, response in STANDARD_ERROR_RESPONSES.items() if code != 501
+}
+RUN_DATABASE_UNAVAILABLE = {
+    "model": ApiErrorResponse,
+    "description": "Run database unavailable",
 }
 
 
@@ -145,6 +152,43 @@ def create_run(
         status=outcome.status,
         revision=outcome.revision,
         parent_run_id=outcome.parent_run_id,
+    )
+
+
+@router.get(
+    "",
+    response_model=RunListResponse,
+    responses={**RUN_RESPONSES, 503: RUN_DATABASE_UNAVAILABLE},
+    summary="List persisted runs within the caller's tenant and branch scope",
+)
+def list_runs(
+    mine: bool = False,
+    status: RunStatus | None = None,
+    cursor: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: int = Query(default=50, ge=1, le=100),
+    principal: Principal = Depends(require_principal),
+    settings: AppSettings = Depends(get_settings),
+) -> RunListResponse:
+    try:
+        store = SqliteRunStore(settings.resolved_db_path)
+        rows = store.list_scoped(
+            principal, mine=mine, status=status, cursor=cursor, limit=limit + 1
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="Run database is not initialized.") from exc
+    return RunListResponse(
+        items=[
+            RunListItem(
+                run_id=row["run_id"],
+                title=row["run_id"],
+                status=RunStatus(row["status"]),
+                created_by=row["requester_id"],
+                created_at=datetime.fromisoformat(row["created_at"]),
+                change_count=row["change_count"],
+            )
+            for row in rows[:limit]
+        ],
+        next_cursor=rows[limit - 1]["run_id"] if len(rows) > limit else None,
     )
 
 
