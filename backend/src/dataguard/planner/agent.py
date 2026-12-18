@@ -83,6 +83,7 @@ class PlannerAgent:
         status = final_state.get("status") or PlannerStatus.VALIDATION_FAILED
         return PlannerResult(
             status=status,
+            context_bundle=final_state.get("context_bundle"),
             intent=final_state.get("intent"),
             scope=final_state.get("scope"),
             plan=final_state.get("plan"),

@@ -98,7 +98,20 @@ class SimulationDiffService:
         run_status = RunStatus(str(row["status"]))
 
         if rev != stored_rev:
-            raise RunNotFoundOrOutOfScopeError("Plan revision not found.")
+            prior = conn.execute(
+                "SELECT simulation_json FROM run_revisions WHERE run_id=? AND revision=?",
+                (run_id, rev),
+            ).fetchone()
+            if prior is None:
+                raise RunNotFoundOrOutOfScopeError("Plan revision not found.")
+            sim = SimulationResult.model_validate_json(prior[0]) if prior[0] else None
+            return PlanDiffResponse(
+                run_id=run_id,
+                revision=rev,
+                diff_type=DiffType.PREDICTED,
+                verified=bool(sim and sim.verified),
+                changes=_filter_scoped_row_changes(sim.diff, allowed_branches) if sim else [],
+            )
 
         # 1. Committed run: authoritative committed_diff_json from commit_receipts
         if run_status in (RunStatus.COMMITTED, RunStatus.PARTIAL_COMPLETED):
@@ -132,9 +145,7 @@ class SimulationDiffService:
             if sim.revision != rev:
                 raise RunNotFoundOrOutOfScopeError("Plan revision not found.")
             changes = (
-                _filter_scoped_row_changes(list(sim.diff), allowed_branches)
-                if sim.verified
-                else []
+                _filter_scoped_row_changes(list(sim.diff), allowed_branches) if sim.verified else []
             )
             return PlanDiffResponse(
                 run_id=run_id,

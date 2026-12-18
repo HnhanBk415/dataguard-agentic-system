@@ -93,7 +93,7 @@ class SqliteRunStore:
                           WHERE branch.value NOT IN (SELECT value FROM json_each(:branches))
                       )
                 )
-                SELECT run_id, status, requester_id, created_at,
+                SELECT run_id, status, requester_id, created_at, outcome_json,
                        json_array_length(outcome_json, '$.diff') AS change_count
                 FROM scoped
                 WHERE :cursor IS NULL OR (created_at, run_id) < (
@@ -160,6 +160,26 @@ class SqliteRunStore:
             )
         return record
 
+    def save_inputs(self, run_id: str, payload: dict, snapshot: dict) -> None:
+        with closing(get_connection(self._db_path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO run_inputs VALUES (?,?,?)",
+                (run_id, json.dumps(payload), json.dumps(snapshot)),
+            )
+
+    def save_revision(self, run_id, plan, decision, simulation) -> None:
+        with closing(get_connection(self._db_path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO run_revisions VALUES (?,?,?,?,?)",
+                (
+                    run_id,
+                    plan.revision,
+                    plan.model_dump_json(),
+                    decision.model_dump_json(),
+                    simulation.model_dump_json() if simulation else None,
+                ),
+            )
+
     def transition(
         self,
         run_id: str,
@@ -180,6 +200,7 @@ class SqliteRunStore:
                 current.status, target_status
             ):
                 raise RunStoreError("ILLEGAL_TRANSITION", "Run status does not permit transition.")
+            outcome.parent_run_id = current.parent_run_id
             branches = current.branch_ids if branch_ids is None else branch_ids
             now = utc_now()
             conn.execute(

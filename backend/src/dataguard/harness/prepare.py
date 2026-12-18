@@ -5,19 +5,21 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from dataguard.core.base import VersionStamp, sha256_canonical
-from dataguard.core.execution import RunOutcome, RunStatus, TraceEvent
+from dataguard.core.execution import DiscrepancyCaseSummary, RunOutcome, RunStatus, TraceEvent
 from dataguard.core.interfaces import ExecutionService, PolicyService, SimulationService
 from dataguard.core.plan import Plan
 from dataguard.core.policy_model import EffectivePolicy, Principal, TaskScope
+from dataguard.core.settings import AppSettings
 from dataguard.core.simulation import SimulationResult
 from dataguard.core.violation import Violation, ViolationCode, ViolationStage
 from dataguard.db.connection import get_connection
+from dataguard.harness.sqlite_store import SqliteRunStore
 from dataguard.harness.store import (
     InMemoryRunStore,
     RunRecord,
@@ -28,6 +30,8 @@ from dataguard.harness.store import (
 from dataguard.planner.agent import PlannerAgent
 from dataguard.planner.graph import PlannerResult, PlannerStatus
 from dataguard.planner.intent import DEFAULT_BUSINESS_TZ
+from dataguard.repair.optimizer import solve
+from dataguard.simulation.repair_session import PinnedRepairSession
 
 
 def compute_pre_approval_package_hash(
@@ -107,6 +111,7 @@ class ExecutionHarness:
         planner: PlannerAgent | None = None,
         run_store: RunStore | None = None,
         execution_service: ExecutionService | None = None,
+        settings: AppSettings | None = None,
     ) -> None:
         self._policy_service = policy_service
         self._simulation_service = simulation_service
@@ -114,6 +119,7 @@ class ExecutionHarness:
         self._planner = planner
         self._run_store: RunStore = run_store or InMemoryRunStore()
         self._execution_service = execution_service
+        self._settings = settings
 
     @property
     def run_store(self) -> RunStore:
@@ -128,6 +134,8 @@ class ExecutionHarness:
         *,
         query: str,
         import_ids: list[str] | None = None,
+        selection: dict | None = None,
+        parent_run_id: str | None = None,
         explicit_branch_ids: list[str] | None = None,
         explicit_date_start: datetime | None = None,
         explicit_date_end_exclusive: datetime | None = None,
@@ -145,6 +153,7 @@ class ExecutionHarness:
         input_hash = sha256_canonical(
             {
                 "query": query.strip(),
+                "parent_run_id": parent_run_id,
                 "import_ids": sorted(import_ids or []),
                 "explicit_branch_ids": sorted(explicit_branch_ids or []),
                 "explicit_date_start": (
@@ -172,12 +181,18 @@ class ExecutionHarness:
             payload={"source": "planner", "import_ids": list(import_ids or [])},
         )
 
-        initial_outcome = RunOutcome(run_id=run_id, status=RunStatus.PREPARING, trace=list(trace))
+        initial_outcome = RunOutcome(
+            run_id=run_id,
+            parent_run_id=parent_run_id,
+            status=RunStatus.PREPARING,
+            trace=list(trace),
+        )
         reserved = self._run_store.create(
             RunRecord(
                 run_id=run_id,
                 tenant_id=principal.tenant_id,
                 branch_ids=list(explicit_branch_ids or []),
+                parent_run_id=parent_run_id,
                 requester_id=principal.user_id,
                 status=RunStatus.PREPARING,
                 outcome=initial_outcome,
@@ -223,6 +238,35 @@ class ExecutionHarness:
                 },
             )
 
+            cases = []
+            if isinstance(self._run_store, SqliteRunStore):
+                bundle = planner_res.context_bundle
+                payload = dict(
+                    query=query,
+                    branch_ids=explicit_branch_ids,
+                    import_ids=import_ids or [],
+                    date_start=explicit_date_start.isoformat() if explicit_date_start else None,
+                    date_end_exclusive=explicit_date_end_exclusive.isoformat()
+                    if explicit_date_end_exclusive
+                    else None,
+                    allow_partial_completion=bool(allow_partial_completion),
+                )
+                snapshot = {}
+                if bundle and planner_res.scope:
+                    planner_res.scope.validate_within_principal(principal)
+                    cases = [DiscrepancyCaseSummary.model_validate(c) for c in bundle.cases]
+                    snapshot = dict(
+                        sources=selection["sources"] if selection else [],
+                        orders={o["order_id"]: o["amount_vnd"] for o in bundle.orders},
+                        payments={p["payment_id"]: p["amount_vnd"] for p in bundle.payments},
+                        baseline_allocated=sum(
+                            link["existing_allocated_vnd"] for link in bundle.eligible_links
+                        ),
+                        links=bundle.eligible_links,
+                        evidence=bundle.available_evidence_ids,
+                        scope=planner_res.scope.model_dump(mode="json"),
+                    )
+                self._run_store.save_inputs(run_id, payload, snapshot)
             if planner_res.status != PlannerStatus.PLAN_READY or planner_res.plan is None:
                 status_map = {
                     PlannerStatus.CLARIFICATION_REQUIRED: RunStatus.NEEDS_REVIEW,
@@ -254,7 +298,36 @@ class ExecutionHarness:
                 return outcome
 
             assert planner_res.scope is not None
+            if selection:
+                for action in planner_res.plan.actions:
+                    if any(
+                        action.args.get(key) and action.args[key] not in selection[group]
+                        for key, group in (
+                            ("order_id", "orders"),
+                            ("payment_id", "payments"),
+                            ("source_record_id", "records"),
+                        )
+                    ) or not set(action.evidence_ids) <= set(selection["evidence"]):
+                        stopped = RunOutcome(
+                            run_id=run_id,
+                            status=RunStatus.SAFE_STOP,
+                            trace=trace,
+                            violations=[
+                                Violation(
+                                    code=ViolationCode.BRANCH_OUT_OF_SCOPE,
+                                    stage=ViolationStage.POLICY,
+                                    rule_id="IMPORT_SCOPE",
+                                    repairable=False,
+                                    sanitized_detail="Action outside confirmed sources.",
+                                )
+                            ],
+                        )
+                        self._run_store.transition(run_id, stopped.status, stopped)
+                        return stopped
+                planner_res.plan.trusted_context_ref = "CTX-" + sha256_canonical(selection)
             return self._verify_and_finalize(
+                cases=cases,
+                context=planner_res.context_bundle,
                 run_id=run_id,
                 principal=principal,
                 scope=planner_res.scope,
@@ -369,6 +442,8 @@ class ExecutionHarness:
         policy: EffectivePolicy | None,
         trace: list[TraceEvent],
         simulated_at: datetime | None,
+        cases: list[DiscrepancyCaseSummary] | None = None,
+        context=None,
     ) -> RunOutcome:
         # 1. Re-validate server scope containment before policy/simulation
         try:
@@ -394,6 +469,7 @@ class ExecutionHarness:
                 status=RunStatus.SAFE_STOP,
                 revision=plan.revision,
                 plan=plan,
+                cases=cases or [],
                 violations=[violation],
                 trace=trace,
                 diff=[],
@@ -409,101 +485,130 @@ class ExecutionHarness:
 
         effective_policy = policy or self._policy_service.compile_effective_policy(principal, scope)
 
-        # 2. Policy Enforcement check (BE2 boundary) on read-only DB connection
-        conn = _open_readonly_or_memory(self._db_path)
-        try:
-            policy_decision = self._policy_service.check_plan(
-                plan,
-                effective_policy,
-                principal,
-                scope,
-                conn,
-            )
-        finally:
-            conn.close()
-
-        _append_trace(
-            trace,
-            run_id=run_id,
-            stage="POLICY",
-            event_type="POLICY_AUTHORIZED" if policy_decision.allowed else "POLICY_DENIED",
-            actor_id=principal.user_id,
-            payload={
-                "allowed": policy_decision.allowed,
-                "policy_version": policy_decision.policy_version,
-                "violation_codes": [v.code.value for v in policy_decision.violations],
-            },
+        repairs = []
+        unresolved = []
+        original = plan
+        can_repair = self._settings is not None and context is not None
+        session = (
+            PinnedRepairSession(self._db_path, scope, policy_service=self._policy_service)
+            if can_repair
+            else nullcontext()
         )
-
-        if not policy_decision.allowed:
-            has_fatal = any(not v.repairable for v in policy_decision.violations) or not (
-                policy_decision.violations
-            )
-            target_status = RunStatus.SAFE_STOP if has_fatal else RunStatus.NEEDS_REVIEW
-            outcome = RunOutcome(
-                run_id=run_id,
-                status=target_status,
-                revision=plan.revision,
-                plan=plan,
-                violations=policy_decision.violations,
-                trace=trace,
-                diff=[],
-                package_hash=None,
-            )
-            self._run_store.transition(
-                run_id,
-                target_status,
-                outcome,
-                branch_ids=list(scope.branch_ids),
-            )
-            return outcome
-
-        # 3. Stateful Simulation (BE3 boundary — isolated snapshot, no live DB mutation)
-        sim_result = self._simulation_service.run(
-            plan,
-            effective_policy,
-            principal,
-            scope,
-            db_path=str(self._db_path),
-            simulated_at=simulated_at,
-        )
-
-        _append_trace(
-            trace,
-            run_id=run_id,
-            stage="SIMULATION",
-            event_type="SIMULATION_VERIFIED" if sim_result.verified else "SIMULATION_FAILED",
-            actor_id=principal.user_id,
-            payload={
-                "verified": sim_result.verified,
-                "snapshot_id": sim_result.snapshot_id,
-                "data_version": sim_result.data_version,
-                "diff_count": len(sim_result.diff),
-                "violation_codes": [v.code.value for v in sim_result.violations],
-            },
-        )
-
-        if not sim_result.verified:
-            has_fatal = any(not v.repairable for v in sim_result.violations)
-            target_status = RunStatus.SAFE_STOP if has_fatal else RunStatus.NEEDS_REVIEW
-            outcome = RunOutcome(
-                run_id=run_id,
-                status=target_status,
-                revision=plan.revision,
-                plan=plan,
-                violations=sim_result.violations,
-                trace=trace,
-                diff=[],
-                package_hash=None,
-                unresolved_goals=[g.goal_id for g in scope.goals if g.required],
-            )
-            self._run_store.transition(
-                run_id,
-                target_status,
-                outcome,
-                branch_ids=list(scope.branch_ids),
-            )
-            return outcome
+        with session as pinned:
+            excluded = []
+            initial_violations = None
+            while True:
+                with closing(
+                    pinned.snapshot.clone() if pinned else _open_readonly_or_memory(self._db_path)
+                ) as conn:
+                    policy_decision = self._policy_service.check_plan(
+                        plan, effective_policy, principal, scope, conn
+                    )
+                _append_trace(
+                    trace,
+                    run_id=run_id,
+                    stage="POLICY",
+                    event_type="POLICY_AUTHORIZED" if policy_decision.allowed else "POLICY_DENIED",
+                    actor_id=principal.user_id,
+                    payload={
+                        "revision": plan.revision,
+                        "allowed": policy_decision.allowed,
+                        "policy_version": policy_decision.policy_version,
+                        "violation_codes": [v.code.value for v in policy_decision.violations],
+                    },
+                )
+                sim_result = None
+                if policy_decision.allowed:
+                    if pinned:
+                        sim_result = pinned.simulate_revision(
+                            plan, effective_policy, principal, simulated_at=simulated_at
+                        )
+                    else:
+                        sim_result = self._simulation_service.run(
+                            plan,
+                            effective_policy,
+                            principal,
+                            scope,
+                            db_path=str(self._db_path),
+                            simulated_at=simulated_at,
+                        )
+                    _append_trace(
+                        trace,
+                        run_id=run_id,
+                        stage="SIMULATION",
+                        event_type="SIMULATION_VERIFIED"
+                        if sim_result.verified
+                        else "SIMULATION_FAILED",
+                        actor_id=principal.user_id,
+                        payload={
+                            "revision": plan.revision,
+                            "verified": sim_result.verified,
+                            "snapshot_id": sim_result.snapshot_id,
+                            "data_version": sim_result.data_version,
+                            "diff_count": len(sim_result.diff),
+                            "violation_codes": [v.code.value for v in sim_result.violations],
+                        },
+                    )
+                if isinstance(self._run_store, SqliteRunStore):
+                    self._run_store.save_revision(run_id, plan, policy_decision, sim_result)
+                if sim_result and sim_result.verified:
+                    break
+                violations = sim_result.violations if sim_result else policy_decision.violations
+                if repairs:
+                    repairs[-1].remaining_violations = violations
+                fatal = not violations or any(not v.repairable for v in violations)
+                if pinned and not fatal and len(repairs) < self._settings.repair_max_iterations:
+                    initial_violations = initial_violations or violations
+                    graph = pinned.analyze(original, effective_policy)
+                    result = solve(
+                        original,
+                        graph,
+                        scope,
+                        effective_policy,
+                        initial_violations,
+                        context,
+                        self._settings,
+                        excluded,
+                    )
+                    repairs.append(result)
+                    _append_trace(
+                        trace,
+                        run_id=run_id,
+                        stage="REPAIR",
+                        event_type="EPCR_" + result.status.value,
+                        actor_id=principal.user_id,
+                        payload={
+                            "attempt": len(repairs),
+                            "operators": [e.op.value for e in result.edits],
+                            "elapsed_ms": result.elapsed_ms,
+                        },
+                    )
+                    if result.repaired_plan and not pinned.has_seen_plan(result.repaired_plan):
+                        plan = result.repaired_plan
+                        unresolved = sorted(
+                            {
+                                e.target_action_id
+                                for e in result.edits
+                                if e.op.value in ("SPLIT", "DEFER")
+                            }
+                        )
+                        continue
+                target_status = RunStatus.SAFE_STOP if fatal else RunStatus.NEEDS_REVIEW
+                outcome = RunOutcome(
+                    run_id=run_id,
+                    status=target_status,
+                    revision=plan.revision,
+                    plan=plan,
+                    cases=cases or [],
+                    violations=violations,
+                    trace=trace,
+                    repairs=repairs,
+                    unresolved_goals=[g.goal_id for g in scope.goals if g.required],
+                )
+                self._run_store.transition(
+                    run_id, target_status, outcome, branch_ids=list(scope.branch_ids)
+                )
+                return outcome
 
         if not sim_result.diff:
             outcome = RunOutcome(
@@ -511,6 +616,7 @@ class ExecutionHarness:
                 status=RunStatus.NOTHING_TO_DO,
                 revision=plan.revision,
                 plan=plan,
+                cases=cases or [],
                 violations=[],
                 trace=trace,
                 diff=[],
@@ -535,6 +641,9 @@ class ExecutionHarness:
                     status=RunStatus.PREPARING,
                     revision=plan.revision,
                     plan=plan,
+                    cases=cases or [],
+                    repairs=repairs,
+                    unresolved_goals=unresolved,
                     trace=trace,
                 ),
                 branch_ids=list(scope.branch_ids),

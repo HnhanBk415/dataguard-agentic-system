@@ -123,9 +123,7 @@ class GeminiLLMClient:
         """Call Gemini with strict JSON schema output and bounded validation retries."""
         timeout_sec = request.timeout_seconds or self.timeout_seconds
         retries = (
-            request.max_retries
-            if request.max_retries is not None
-            else self.default_max_retries
+            request.max_retries if request.max_retries is not None else self.default_max_retries
         )
         max_attempts = max(1, retries + 1)
         client = self._get_sdk_client(timeout_sec)
@@ -224,11 +222,20 @@ class GeminiLLMClient:
 
 def create_llm_client(settings: AppSettings, *, api_key: str | None = None) -> LLMClient:
     """Instantiate the configured real LLM provider (never silently falls back to FakeLLM)."""
+    from dotenv import dotenv_values
+
     provider = settings.llm_provider.strip().lower()
     if provider == "gemini":
         return GeminiLLMClient(
             model=settings.llm_model,
-            api_key=api_key,
+            api_key=(
+                api_key
+                or os.getenv("GEMINI_API_KEY")
+                or os.getenv("GOOGLE_API_KEY")
+                or dotenv_values(settings.repo_root / ".env", interpolate=False).get(
+                    "GEMINI_API_KEY"
+                )
+            ),
             timeout_seconds=settings.llm_timeout_seconds,
         )
     raise LLMProviderError(

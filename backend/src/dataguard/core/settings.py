@@ -103,9 +103,9 @@ def load_settings(**overrides: Any) -> AppSettings:
         merged["timezone"] = app_cfg["timezone"]
     if "cors_origins" in app_cfg and "cors_origins" not in base.model_fields_set:
         merged["cors_origins"] = app_cfg["cors_origins"]
-    if "provider" in llm_cfg and "llm_provider" not in overrides:
+    if "provider" in llm_cfg and "llm_provider" not in base.model_fields_set:
         merged["llm_provider"] = llm_cfg["provider"]
-    if "model" in llm_cfg and "llm_model" not in overrides:
+    if "model" in llm_cfg and "llm_model" not in base.model_fields_set:
         merged["llm_model"] = llm_cfg["model"]
     if "timeout_seconds" in llm_cfg and "llm_timeout_seconds" not in overrides:
         merged["llm_timeout_seconds"] = llm_cfg["timeout_seconds"]

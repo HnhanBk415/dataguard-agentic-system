@@ -136,39 +136,47 @@ def confirm_mapping(
         raise RuntimeError("confirmation requires a connection without an active transaction")
     conn.execute("BEGIN IMMEDIATE")
     with conn:
-        source = conn.execute(
-            _SCOPED_SOURCE + " SELECT columns_json,source_version FROM accessible",
-            _scope_args(import_id, principal),
-        ).fetchone()
-        if source is None:
-            raise PermissionError("import unavailable")
-        if source["source_version"] != request.source_version:
-            raise MappingError("stale source version")
-        validate_mapping(json.loads(source["columns_json"]), request.entity, request.column_mapping)
-        payload = canonical_json(request)
-        latest = conn.execute(
-            "SELECT * FROM mapping_versions WHERE import_id=? ORDER BY version DESC LIMIT 1",
-            (import_id,),
-        ).fetchone()
-        if latest and latest["status"] == "confirmed" and latest["mapping_json"] == payload:
-            return read_mapping(conn, import_id, principal)
-        version = latest["version"] + 1 if latest else 1
-        now = utc_now().isoformat()
-        conn.execute(
-            "UPDATE mapping_versions SET status='superseded' WHERE import_id=? "
-            "AND status IN ('proposed','confirmed')",
-            (import_id,),
-        )
-        conn.execute(
-            "INSERT INTO mapping_versions "
-            "(mapping_id,import_id,version,mapping_json,status,confirmed_by,confirmed_at) "
-            "VALUES (?,?,?,?,'confirmed',?,?)",
-            (uuid4().hex, import_id, version, payload, principal.user_id, now),
-        )
-        conn.execute(
-            "UPDATE imports SET mapping_version=?, mapping_status='confirmed', "
-            "schema_variant=? WHERE import_id=?",
-            (version, request.schema_variant, import_id),
-        )
-        _advance_version(conn)
+        return confirm_in_transaction(conn, import_id, principal, request)
+
+
+def confirm_in_transaction(
+    conn: sqlite3.Connection, import_id: str, principal: Principal, request: ConfirmMappingRequest
+) -> SavedMapping:
+    if not conn.in_transaction or Role.ADMIN not in principal.roles:
+        raise PermissionError("admin transaction required")
+    source = conn.execute(
+        _SCOPED_SOURCE + " SELECT columns_json,source_version FROM accessible",
+        _scope_args(import_id, principal),
+    ).fetchone()
+    if source is None:
+        raise PermissionError("import unavailable")
+    if source["source_version"] != request.source_version:
+        raise MappingError("stale source version")
+    validate_mapping(json.loads(source["columns_json"]), request.entity, request.column_mapping)
+    payload = canonical_json(request)
+    latest = conn.execute(
+        "SELECT * FROM mapping_versions WHERE import_id=? ORDER BY version DESC LIMIT 1",
+        (import_id,),
+    ).fetchone()
+    if latest and latest["status"] == "confirmed" and latest["mapping_json"] == payload:
         return read_mapping(conn, import_id, principal)
+    version = latest["version"] + 1 if latest else 1
+    now = utc_now().isoformat()
+    conn.execute(
+        "UPDATE mapping_versions SET status='superseded' WHERE import_id=? "
+        "AND status IN ('proposed','confirmed')",
+        (import_id,),
+    )
+    conn.execute(
+        "INSERT INTO mapping_versions "
+        "(mapping_id,import_id,version,mapping_json,status,confirmed_by,confirmed_at) "
+        "VALUES (?,?,?,?,'confirmed',?,?)",
+        (uuid4().hex, import_id, version, payload, principal.user_id, now),
+    )
+    conn.execute(
+        "UPDATE imports SET mapping_version=?, mapping_status='confirmed', "
+        "schema_variant=? WHERE import_id=?",
+        (version, request.schema_variant, import_id),
+    )
+    _advance_version(conn)
+    return read_mapping(conn, import_id, principal)

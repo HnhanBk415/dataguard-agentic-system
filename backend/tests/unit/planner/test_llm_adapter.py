@@ -70,15 +70,18 @@ def test_default_settings_use_gemini_35_flash_lite() -> None:
 
 def test_create_llm_client_requires_api_key_and_rejects_unknown_provider(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
 ) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
 
-    settings = load_settings()
+    settings = load_settings().model_copy(update={"repo_root": tmp_path})
     with pytest.raises(LLMProviderError) as exc_info:
         create_llm_client(settings)
     assert exc_info.value.code == LLMErrorCode.MISSING_API_KEY
 
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=test-local-only\n", encoding="utf-8")
+    assert create_llm_client(settings).provider == "gemini"
     client = create_llm_client(settings, api_key="test-key-only")
     assert isinstance(client, GeminiLLMClient)
     assert client.provider == "gemini"

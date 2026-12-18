@@ -36,7 +36,7 @@ from dataguard.data_engine.intake import (
 )
 from dataguard.data_engine.loaders import LoaderLimits, SourceLoadError, load_source
 from dataguard.data_engine.mapping import MappingError
-from dataguard.data_engine.mapping_store import confirm_mapping
+from dataguard.data_engine.mapping_store import read_mapping
 from dataguard.data_engine.normalize import NormalizationError
 from dataguard.db.connection import get_connection
 
@@ -200,22 +200,33 @@ def confirm_import_mapping(
 ) -> ConfirmMappingResponse:
     """Confirm, then materialize the retained bytes; both steps are idempotent on retry."""
     row = _visible(conn, principal, import_id)
+    data = read_raw(raw_store_dir(settings.resolved_db_path), row["file_sha256"])
     try:
-        saved = confirm_mapping(conn, import_id, principal, payload)
+        if data is None:
+            # Only seeded imports already have records without a retained upload.
+            if not conn.execute(
+                "SELECT 1 FROM source_records WHERE import_id=? AND tenant_id=?",
+                (import_id, principal.tenant_id),
+            ).fetchone():
+                raise ImportConflict("Stored source unavailable.")
+            if read_mapping(conn, import_id, principal).mapping != payload:
+                raise ImportConflict("Seeded source cannot be remapped.")
+            saved = read_mapping(conn, import_id, principal)
+        else:
+            materialize_import(
+                conn, principal, import_id, data, row["source_type"], confirmation=payload
+            )
+            saved = read_mapping(conn, import_id, principal)
     except PermissionError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Import not found.") from exc
+        raise HTTPException(404, "Import not found.") from exc
+    except NormalizationError as exc:
+        raise _fail(422, exc, "Rows do not fit the mapping.") from exc
+    except ImportConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except MappingError as exc:
         if "stale" in str(exc):
-            raise HTTPException(status.HTTP_409_CONFLICT, "Source version is stale.") from exc
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Mapping is invalid.") from exc
-    data = read_raw(raw_store_dir(settings.resolved_db_path), row["file_sha256"])
-    if data is not None:  # seeded demo imports were materialized by the seed itself
-        try:
-            materialize_import(conn, principal, import_id, data, row["source_type"])
-        except NormalizationError as exc:
-            raise _fail(422, exc, "Rows do not fit the mapping.") from exc
-        except (ImportConflict, MappingError) as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+            raise HTTPException(409, "Source version is stale.") from exc
+        raise HTTPException(422, "Mapping is invalid.") from exc
     return ConfirmMappingResponse(
         import_id=import_id,
         mapping_version=saved.mapping_version,
