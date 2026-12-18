@@ -9,8 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dataguard.api.app import create_app
+from dataguard.core.execution import RunOutcome, RunStatus, TraceEvent
 from dataguard.core.settings import load_settings
-from dataguard.db.seed import seed_demo_database
+from dataguard.db.connection import get_connection
+from dataguard.db.seed import DEMO_TENANT_ID, seed_demo_database
 
 
 def test_health_endpoint_ready_with_seeded_db_and_no_secrets(tmp_path: Path) -> None:
@@ -73,7 +75,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
                 "headers": {"Idempotency-Key": "idem-run-1"},
             },
         ),
-        ("GET", "/api/v1/runs/RUN-1", {}),
         ("GET", "/api/v1/runs/RUN-1/cases", {}),
         ("GET", "/api/v1/runs/RUN-1/evidence/EV-1", {}),
         (
@@ -82,7 +83,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
             {"json": {"candidate_id": "C1", "decision": "confirm", "expected_version": 1}},
         ),
         ("POST", "/api/v1/runs/RUN-1/retry", {}),
-        ("GET", "/api/v1/runs/RUN-1/trace", {}),
         ("GET", "/api/v1/runs/RUN-1/report?format=json", {}),
     ]
 
@@ -109,6 +109,68 @@ def test_validation_error_uses_canonical_error_envelope(tmp_path: Path) -> None:
     err = res.json()
     assert err["code"] == "VALIDATION_ERROR"
     assert err["request_id"]
+
+
+def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None:
+    db_path = tmp_path / "run-reads.sqlite"
+    settings = load_settings(db_path=db_path)
+    seed_demo_database(db_path, settings.resolved_datasets_dir)
+    outcome = RunOutcome(
+        run_id="RUN-READ",
+        status=RunStatus.NEEDS_REVIEW,
+        trace=[
+            TraceEvent(
+                event_id="EVT-RUN-READ",
+                run_id="RUN-READ",
+                seq=1,
+                stage="PLANNER",
+                event_type="PLANNER_CLARIFICATION_REQUIRED",
+                actor_id="acc_branch_ab",
+            )
+        ],
+    )
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO workflow_runs (
+                    run_id, tenant_id, branch_ids_json, requester_id,
+                    status, outcome_json, created_at, updated_at
+                ) VALUES (?, ?, '["A","B"]', 'acc_branch_ab', ?, ?, CURRENT_TIMESTAMP,
+                          CURRENT_TIMESTAMP)
+                """,
+                (outcome.run_id, DEMO_TENANT_ID, outcome.status.value, outcome.model_dump_json()),
+            )
+    finally:
+        conn.close()
+
+    with TestClient(create_app(settings)) as client:
+        def session(username: str) -> dict[str, str]:
+            response = client.post(
+                "/api/v1/session", json={"username": username, "password": "dataguard-demo-2026"}
+            )
+            assert response.status_code == 200
+            return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+        path = "/api/v1/runs/RUN-READ"
+        assert client.get(path).status_code == 401
+        assert client.get(f"{path}/trace").status_code == 401
+        requester = session("accountant_a")
+        detail = client.get(path, headers=requester)
+        assert detail.status_code == 200
+        assert detail.json() == outcome.model_dump(mode="json")
+        trace = client.get(f"{path}/trace", headers=requester)
+        assert trace.status_code == 200
+        assert trace.json()["events"] == detail.json()["trace"]
+        assert trace.json()["status"] == outcome.status.value
+
+        manager = session("manager_a")
+        for suffix in ("", "/trace"):
+            inaccessible = client.get(f"{path}{suffix}", headers=manager)
+            missing = client.get(f"/api/v1/runs/MISSING{suffix}", headers=manager)
+            assert inaccessible.status_code == missing.status_code == 404
+            assert inaccessible.json()["message"] == missing.json()["message"]
 
 
 def test_cors_allows_configured_origin_and_blocks_unknown_origin(tmp_path: Path) -> None:

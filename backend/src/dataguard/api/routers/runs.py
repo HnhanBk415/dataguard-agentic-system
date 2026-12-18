@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Header
+from contextlib import closing
 
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from dataguard.api.deps import get_settings, require_principal
 from dataguard.api.errors import STANDARD_ERROR_RESPONSES
 from dataguard.api.schemas import (
     CreateRunRequest,
@@ -13,8 +16,32 @@ from dataguard.api.schemas import (
     RunTraceResponse,
 )
 from dataguard.core.base import ServiceNotReadyError
+from dataguard.core.execution import RunOutcome
+from dataguard.core.policy_model import Principal
+from dataguard.core.settings import AppSettings
+from dataguard.db.connection import get_connection
+from dataguard.simulation.adapters import (
+    RunNotFoundOrOutOfScopeError,
+    load_scoped_run_outcome,
+)
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+RUN_READ_RESPONSES = {
+    code: response for code, response in STANDARD_ERROR_RESPONSES.items() if code != 501
+}
+
+
+def _require_run_outcome(
+    run_id: str,
+    principal: Principal = Depends(require_principal),
+    settings: AppSettings = Depends(get_settings),
+) -> RunOutcome:
+    db_path = settings.resolved_db_path
+    try:
+        with closing(get_connection(db_path, read_only=True)) as conn:
+            return load_scoped_run_outcome(conn, principal, run_id)
+    except (FileNotFoundError, RunNotFoundOrOutOfScopeError) as exc:
+        raise HTTPException(status_code=404, detail="Run not found.") from exc
 
 
 @router.post(
@@ -34,12 +61,11 @@ def create_run(
 @router.get(
     "/{run_id}",
     response_model=RunDetailResponse,
-    responses=STANDARD_ERROR_RESPONSES,
+    responses=RUN_READ_RESPONSES,
     summary="Fetch full run outcome (status, plan, violations, trace, diff, edits, receipt)",
 )
-def get_run(run_id: str) -> RunDetailResponse:
-    _ = run_id
-    raise ServiceNotReadyError("GET /api/v1/runs/{run_id}", owner="BE4", planned_sprint="S2 BE-08")
+def get_run(outcome: RunOutcome = Depends(_require_run_outcome)) -> RunDetailResponse:
+    return RunDetailResponse.model_validate(outcome.model_dump())
 
 
 @router.post(
@@ -58,11 +84,14 @@ def retry_run(run_id: str) -> RetryRunResponse:
 @router.get(
     "/{run_id}/trace",
     response_model=RunTraceResponse,
-    responses=STANDARD_ERROR_RESPONSES,
-    summary="Fetch scoped graph events, policy SMT witnesses, and EPCR repair trace",
+    responses=RUN_READ_RESPONSES,
+    summary="Fetch scoped persisted run events, violations, and repairs",
 )
-def get_run_trace(run_id: str) -> RunTraceResponse:
-    _ = run_id
-    raise ServiceNotReadyError(
-        "GET /api/v1/runs/{run_id}/trace", owner="BE4", planned_sprint="S3 BE-12"
+def get_run_trace(outcome: RunOutcome = Depends(_require_run_outcome)) -> RunTraceResponse:
+    return RunTraceResponse(
+        run_id=outcome.run_id,
+        status=outcome.status,
+        events=outcome.trace,
+        violations=outcome.violations,
+        repairs=outcome.repairs,
     )

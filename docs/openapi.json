@@ -3180,16 +3180,6 @@
               }
             },
             "description": "Invalid request payload"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": "Endpoint scheduled in a later Sprint task"
           }
         },
         "summary": "Fetch full run outcome (status, plan, violations, trace, diff, edits, receipt)",
@@ -4176,19 +4166,9 @@
               }
             },
             "description": "Invalid request payload"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
-                }
-              }
-            },
-            "description": "Endpoint scheduled in a later Sprint task"
           }
         },
-        "summary": "Fetch scoped graph events, policy SMT witnesses, and EPCR repair trace",
+        "summary": "Fetch scoped persisted run events, violations, and repairs",
         "tags": [
           "runs"
         ]

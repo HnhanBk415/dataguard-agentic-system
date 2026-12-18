@@ -72,6 +72,17 @@ def _load_scoped_run_row(
     return row, principal_branches
 
 
+def load_scoped_run_outcome(
+    conn: sqlite3.Connection, principal: Principal, run_id: str
+) -> RunOutcome:
+    """Read a persisted outcome after verifying full access to the run's scope."""
+    row, allowed_branches = _load_scoped_run_row(conn, principal, run_id)
+    outcome = RunOutcome.model_validate_json(str(row["outcome_json"]))
+    return outcome.model_copy(
+        update={"diff": _filter_scoped_row_changes(outcome.diff, allowed_branches)}
+    )
+
+
 class SimulationDiffService:
     """Scoped reader serving `GET /api/v1/runs/{run_id}/plans/{rev}/diff` (BE3)."""
 
