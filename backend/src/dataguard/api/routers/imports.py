@@ -14,6 +14,8 @@ from dataguard.api.errors import STANDARD_ERROR_RESPONSES
 from dataguard.api.schemas import (
     ConfirmMappingRequest,
     ConfirmMappingResponse,
+    ImportListItem,
+    ImportListResponse,
     ImportMetadataResponse,
     ImportSchemaPreviewResponse,
     ImportUploadResponse,
@@ -23,6 +25,7 @@ from dataguard.core.settings import AppSettings
 from dataguard.data_engine.import_service import ImportConflict, materialize_import, register_import
 from dataguard.data_engine.intake import (
     IntakeError,
+    list_scoped_imports,
     raw_store_dir,
     read_raw,
     resolve_branches,
@@ -71,6 +74,30 @@ def _visible(conn: sqlite3.Connection, principal: Principal, import_id: str) -> 
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Import not found.")
     return row
+
+
+@router.get(
+    "",
+    response_model=ImportListResponse,
+    responses={code: value for code, value in STANDARD_ERROR_RESPONSES.items() if code != 501},
+    summary="List imports whose entire source scope is visible to the caller",
+)
+def list_imports(
+    mapping_status: Literal["pending", "confirmed", "rejected"] | None = Query(
+        default=None, alias="status"
+    ),
+    cursor: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: int = Query(default=50, ge=1, le=100),
+    principal: Principal = Depends(require_principal),
+    conn: sqlite3.Connection = Depends(_db),
+) -> ImportListResponse:
+    rows = list_scoped_imports(
+        conn, principal, mapping_status=mapping_status, cursor=cursor, limit=limit + 1
+    )
+    return ImportListResponse(
+        items=[ImportListItem.model_validate(dict(row)) for row in rows[:limit]],
+        next_cursor=rows[limit - 1]["import_id"] if len(rows) > limit else None,
+    )
 
 
 @router.post(

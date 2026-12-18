@@ -13,6 +13,7 @@ from openpyxl import Workbook
 
 from dataguard.api.schemas import ConfirmMappingRequest
 from dataguard.core.policy_model import Principal, Role
+from dataguard.data_engine import import_service
 from dataguard.data_engine.import_service import ImportConflict, materialize_import, register_import
 from dataguard.data_engine.mapping import MappingError
 from dataguard.data_engine.mapping_store import confirm_mapping
@@ -162,6 +163,57 @@ def test_other_entities_staged(db, filename):
     result = materialize_import(db, ADMIN, key, data, "csv")
     assert result.source_records == len(data.splitlines()) - 1
     assert result.payment_links == 0
+    if filename == "pos_orders.csv":
+        assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == result.source_records
+        assert (
+            db.execute(
+                """SELECT count(*) FROM evidence_edges
+                   WHERE edge_type = 'REPRESENTS' AND to_node_id = 'A101'"""
+            ).fetchone()[0]
+            == 1
+        )
+
+
+def test_reimport_order_keeps_current_status_and_rejects_conflicting_amount(db):
+    data = (FIXTURE / "raw" / "pos_orders.csv").read_bytes()
+    for name in ("orders.csv", "orders-again.csv"):
+        key = register(db, name, data).import_id
+        confirm(db, key, "pos_orders.csv")
+        materialize_import(db, ADMIN, key, data, "csv")
+        if name == "orders.csv":
+            with db:
+                db.execute("UPDATE orders SET payment_status = 'Paid' WHERE order_id = 'A101'")
+    stored = db.execute(
+        "SELECT amount_vnd, payment_status FROM orders WHERE order_id = 'A101'"
+    ).fetchone()
+    assert stored["payment_status"] == "Paid"
+    amount = str(stored["amount_vnd"]).encode()
+    changed = data.replace(amount, str(stored["amount_vnd"] + 1).encode(), 1)
+    key = register(db, "orders-conflict.csv", changed).import_id
+    confirm(db, key, "pos_orders.csv")
+    with pytest.raises(ImportConflict, match="conflicting order"):
+        materialize_import(db, ADMIN, key, changed, "csv")
+    assert db.execute(
+        "SELECT count(*) FROM source_records WHERE import_id=?", (key,)
+    ).fetchone()[0] == 0
+
+
+def test_replaying_a_legacy_receipt_materializes_missing_order_and_provenance(db, monkeypatch):
+    data = (FIXTURE / "raw" / "pos_orders.csv").read_bytes()
+    key = register(db, "legacy-orders.csv", data).import_id
+    confirm(db, key, "pos_orders.csv")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(import_service, "_link_order", lambda *_args: None)
+        legacy.setattr(import_service, "record_edges", lambda *_args: 0)
+        materialize_import(db, ADMIN, key, data, "csv")
+    assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == 0
+
+    restored = materialize_import(db, ADMIN, key, data, "csv")
+    assert restored.replayed
+    assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == restored.source_records
+    version = db.execute("SELECT data_version FROM system_state").fetchone()[0]
+    assert materialize_import(db, ADMIN, key, data, "csv").replayed
+    assert db.execute("SELECT data_version FROM system_state").fetchone()[0] == version
 
 
 @pytest.mark.parametrize("kind", ["xlsx", "sqlite"])

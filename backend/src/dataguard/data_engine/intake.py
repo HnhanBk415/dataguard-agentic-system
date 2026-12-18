@@ -101,21 +101,59 @@ def resolve_branches(
     return frozenset(found)
 
 
+_SCOPED_IMPORTS = """
+    SELECT i.*, s.source_version, s.table_name, s.columns_json
+    FROM imports i
+    JOIN import_schemas s ON s.import_id = i.import_id AND s.file_sha256 = i.file_sha256
+    WHERE i.tenant_id = :tenant
+      AND s.source_version = (SELECT MAX(source_version) FROM import_schemas
+                              WHERE import_id = i.import_id)
+      AND json_array_length(s.branch_ids_json) > 0
+      AND NOT EXISTS (SELECT 1 FROM json_each(s.branch_ids_json) b
+                      WHERE b.value NOT IN (SELECT value FROM json_each(:branches)))
+"""
+
+
 def scoped_import(
     conn: sqlite3.Connection, principal: Principal, import_id: str
 ) -> sqlite3.Row | None:
     """Import with its current schema, only when the principal covers every branch in it."""
     return conn.execute(
-        """SELECT i.*, s.source_version, s.table_name, s.columns_json FROM imports i
-           JOIN import_schemas s ON s.import_id = i.import_id AND s.file_sha256 = i.file_sha256
-           WHERE i.import_id = ? AND i.tenant_id = ?
-             AND s.source_version = (SELECT MAX(source_version) FROM import_schemas
-                                     WHERE import_id = i.import_id)
-             AND json_array_length(s.branch_ids_json) > 0
-             AND NOT EXISTS (SELECT 1 FROM json_each(s.branch_ids_json) b
-                             WHERE b.value NOT IN (SELECT value FROM json_each(?)))""",
-        (import_id, principal.tenant_id, canonical_json(principal.branch_ids)),
+        _SCOPED_IMPORTS + " AND i.import_id = :import_id",
+        {
+            "import_id": import_id,
+            "tenant": principal.tenant_id,
+            "branches": canonical_json(principal.branch_ids),
+        },
     ).fetchone()
+
+
+def list_scoped_imports(
+    conn: sqlite3.Connection,
+    principal: Principal,
+    *,
+    mapping_status: str | None,
+    cursor: str | None,
+    limit: int,
+) -> list[sqlite3.Row]:
+    return conn.execute(
+        f"""WITH visible AS ({_SCOPED_IMPORTS}
+               AND (:status IS NULL OR i.mapping_status = :status))
+           SELECT import_id, filename, source_type, row_count, uploaded_by,
+                  mapping_status, created_at
+           FROM visible
+           WHERE :cursor IS NULL OR (created_at, import_id) < (
+               SELECT created_at, import_id FROM visible WHERE import_id = :cursor
+           )
+           ORDER BY created_at DESC, import_id DESC LIMIT :limit""",
+        {
+            "tenant": principal.tenant_id,
+            "branches": canonical_json(principal.branch_ids),
+            "status": mapping_status,
+            "cursor": cursor,
+            "limit": limit,
+        },
+    ).fetchall()
 
 
 def _infer_entity(columns: list[str]) -> Entity:
