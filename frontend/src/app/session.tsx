@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { clearDraft } from "./draft";
 import { tokenStore } from "../api/tokenStore";
 import type { Role, SessionLoginResponse, SessionUserInfo } from "../api/types";
 
@@ -52,6 +53,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tokenStore.set(res);
     },
     logout() {
+      clearDraft();
       tokenStore.clear();
     },
   };

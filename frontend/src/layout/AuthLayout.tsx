@@ -11,7 +11,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         <span className="t-h3">DataGuard</span>
       </div>
       <main className="auth__col">{children}</main>
-      <div className="auth__footer t-small c-3">Bản demo nội bộ · dữ liệu tổng hợp</div>
+      <div className="auth__footer t-small c-3">coffee-001 · Bản demo nội bộ</div>
     </div>
   );
 }

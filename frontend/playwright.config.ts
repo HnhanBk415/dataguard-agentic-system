@@ -5,6 +5,7 @@ const api = "http://127.0.0.1:8000";
 
 export default defineConfig({
   testDir: "./tests",
+  testIgnore: "mock/**",
   use: { baseURL: preview, channel: "chrome", timezoneId: "Asia/Ho_Chi_Minh" },
   webServer: [
     {

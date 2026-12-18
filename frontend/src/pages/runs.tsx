@@ -1,46 +1,59 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import spinner from "../assets/icons/spinner.svg";
 import { AppShell } from "../layout/AppShell";
 import {
   Alert,
   ApiGapTag,
   Button,
   Card,
-  Descriptions,
+  Checkbox,
   ErrorAlert,
   Field,
   Input,
   Loading,
-  Modal,
   PageHeader,
   Select,
   Stat,
   StatusBadge,
-  Steps,
   Switch,
   Table,
   Tabs,
   Tag,
   Textarea,
-  Toast,
-  type StepStatus,
+  type Column,
 } from "../components/ui";
 import { api } from "../app/api";
+import { clearDraft, readDraft } from "../app/draft";
 import { useApi } from "../app/useApi";
 import { useSession } from "../app/session";
 import { navigate } from "../app/router";
-import { formatDateTime, formatVnd, newIdempotencyKey, shortHash, STATUS_META } from "../app/format";
-import type { RowChange, RunDetailResponse, RunStatus } from "../api/types";
-import { ListApiGap, RunLookup, TracePanel } from "./shared";
+import { formatRelative, formatVnd, isNotImplemented, newIdempotencyKey, STATUS_META } from "../app/format";
+import type { RunListItem } from "../api/planned";
+import { ActivityPanel, ListApiGap, NextSteps, RunLookup } from "./shared";
 
-/* Figma 4.1 — dashboard. Aggregates need a list API; only quick actions are live. */
+const openRun = (r: RunListItem) => navigate(`/runs/${encodeURIComponent(r.run_id)}`);
+const RUN_COLUMNS: Column<RunListItem>[] = [
+  { header: "Run", width: 120, mono: true, render: (r) => r.run_id },
+  { header: "Yêu cầu", render: (r) => <span title={r.title}>{r.title}</span> },
+  { header: "Trạng thái", width: 190, render: (r) => <StatusBadge status={r.status} /> },
+  { header: "Phân bổ", width: 120, align: "right", render: (r) => formatVnd(r.allocated_vnd) },
+  { header: "Thời điểm", width: 130, render: (r) => formatRelative(r.created_at) },
+];
+
+/* Figma 4.1 — GET /dashboard/summary + GET /runs. */
 export function DashboardPage() {
   const { can, user } = useSession();
+  const summary = useApi(() => api.getDashboardSummary(), []);
+  const runs = useApi(() => api.listRuns(), []);
+  const s = summary.data;
+  const gap = isNotImplemented(summary.error) || isNotImplemented(runs.error);
+  const now = new Date();
   return (
-    <AppShell crumbs={["DataGuard", "Tổng quan"]} active="dashboard">
+    <AppShell crumbs={["DataGuard", "Tổng quan"]} active="dashboard" panel={<ActivityPanel />}>
       <PageHeader
         title="Tổng quan"
-        subtitle={`Xin chào ${user?.username ?? ""}. Phạm vi: chi nhánh ${user?.branch_ids.join(", ") || "—"}.`}
-        badge={<ApiGapTag />}
+        subtitle={`Chi nhánh ${user?.branch_ids.join(", ") || "—"} · tháng ${now.getMonth() + 1}/${now.getFullYear()}`}
+        badge={gap && <ApiGapTag />}
         actions={
           can("requester") ? (
             <Button variant="primary" onClick={() => navigate("/runs/new")}>
@@ -49,15 +62,30 @@ export function DashboardPage() {
           ) : undefined
         }
       />
+      {summary.error !== null && !isNotImplemented(summary.error) && <ErrorAlert error={summary.error} onRetry={summary.reload} />}
       <div className="grid-3">
-        <Stat title={can("approver") ? "Chờ bạn duyệt" : "Run chờ duyệt"} value="—" hint="Cần API danh sách run" />
-        <Stat title="Case mở" value="—" hint="Cần API tổng hợp case" tint="turquoise" />
-        <Stat title="Tệp chờ mapping" value="—" hint="Cần GET /imports" />
+        <Stat title="Run chờ duyệt" value={s?.runs_awaiting_approval ?? "—"} hint={s && (s.awaiting_run_ids?.join(", ") || "trong phạm vi của bạn")} />
+        <Stat
+          title="Case mở"
+          value={s?.open_cases ?? "—"}
+          hint={s && (s.open_cases_vnd != null ? `${formatVnd(s.open_cases_vnd, true)} chưa giải quyết` : "trong phạm vi của bạn")}
+          tint="turquoise"
+        />
+        <Stat title="Tệp chờ mapping" value={s?.imports_pending_mapping ?? "—"} hint={s && (s.pending_import_filenames?.join(", ") || "chờ admin xác nhận")} />
       </div>
-      <Card title="Mở một run">
-        <p className="c-3">Backend mới có API lấy run theo mã. Nhập mã run để xem chi tiết, duyệt hoặc xem báo cáo.</p>
-        <RunLookup target={(id) => `/runs/${encodeURIComponent(id)}`} />
-      </Card>
+      {runs.loading && <Loading />}
+      {runs.data && (
+        <Card plain title="Run gần đây">
+          <Table rowKey={(r) => r.run_id} rows={runs.data.items.slice(0, 5)} columns={RUN_COLUMNS} onRowClick={openRun} empty={<p className="empty">Chưa có run nào.</p>} />
+        </Card>
+      )}
+      {runs.error !== null && !isNotImplemented(runs.error) && <ErrorAlert error={runs.error} onRetry={runs.reload} />}
+      {isNotImplemented(runs.error) && (
+        <Card title="Mở một run">
+          <p className="c-3">Backend chưa có danh sách run. Nhập mã run để xem chi tiết, duyệt hoặc xem báo cáo.</p>
+          <RunLookup target={(id) => `/runs/${encodeURIComponent(id)}`} />
+        </Card>
+      )}
     </AppShell>
   );
 }
@@ -68,20 +96,40 @@ function plusOneDay(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-/* Figma 4.2 / 4.3 — single request (no chat). POST /runs with Idempotency-Key; loading while the sync call runs. */
+/* Figma 4.2 / 4.3 — request and data come from the intake chat; one synchronous POST /runs with Idempotency-Key. */
 export function NewRunPage() {
   const { user } = useSession();
   const branches = user?.branch_ids ?? [];
-  const [query, setQuery] = useState("");
+  const [draft] = useState(() => readDraft(user?.username));
+  const [query, setQuery] = useState(draft?.query ?? "");
   const [branch, setBranch] = useState(branches[0] ?? "");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [imports, setImports] = useState("");
+  const [picked, setPicked] = useState<string[]>(draft?.importIds ?? []);
+  const [typed, setTyped] = useState(draft?.importIds.join(", ") ?? "");
   const [partial, setPartial] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const keyRef = useRef<{ key: string; payload: string } | null>(null);
 
+  const imports = useApi(() => api.listImports("confirmed"), []);
+  const session = useApi(draft?.sessionId ? () => api.getIntakeSession(draft.sessionId!) : null, [draft?.sessionId]);
+  const choices = imports.data?.items.filter((i) => !i.rulebook_version && i.mapping_status === "confirmed");
+
+  useEffect(() => {
+    const d = session.data?.draft;
+    if (!d) return;
+    // Prefill only what the user has not typed yet; the branch must stay inside their own scope.
+    setStart((v) => v || (d.date_start ?? ""));
+    setEnd((v) => v || (d.date_end ?? ""));
+    const b = d.branch_ids?.find((x) => branches.includes(x));
+    if (b) setBranch(b);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.data]);
+
+  const isChoice = (id: string) => Boolean(choices?.some((c) => c.import_id === id));
+  const importIds = choices ? picked.filter(isChoice) : typed.split(/[\s,]+/).filter(Boolean);
+  const waiting = choices ? picked.filter((id) => !isChoice(id)) : [];
   const valid = query.trim() && branch && start && end && end >= start;
 
   async function submit(e: FormEvent) {
@@ -92,8 +140,10 @@ export function NewRunPage() {
       branch_ids: [branch],
       date_start: `${start}T00:00:00+07:00`,
       date_end_exclusive: `${plusOneDay(end)}T00:00:00+07:00`,
-      import_ids: imports.split(/[\s,]+/).filter(Boolean),
+      import_ids: importIds,
       allow_partial_completion: partial,
+      // A session id only exists when the backend has the intake API, so older backends never see this field.
+      ...(draft?.sessionId ? { intake_session_id: draft.sessionId } : {}),
     };
     const body = JSON.stringify(payload);
     // Reuse the key only for the identical payload (retry after unknown outcome).
@@ -102,6 +152,7 @@ export function NewRunPage() {
     setError(null);
     try {
       const res = await api.createRun(payload, keyRef.current.key);
+      clearDraft();
       navigate(`/runs/${encodeURIComponent(res.run_id)}`);
     } catch (err) {
       setError(err);
@@ -112,29 +163,26 @@ export function NewRunPage() {
 
   return (
     <AppShell
-      crumbs={["Runs", "Tạo run"]}
+      crumbs={[{ label: "Runs", to: "/runs" }, "Tạo run"]}
       active="new-run"
       panel={
-        <section className="stack gap-12">
-          <h2 className="t-h3">Sau khi bấm Tạo run</h2>
-          {[
-            ["Agent lập kế hoạch", "Chỉ đọc dữ liệu trong phạm vi chi nhánh của bạn"],
-            ["Kiểm tra rule (Z3)", "Vi phạm sẽ được agent sửa trong giới hạn"],
-            ["Mô phỏng trên bản sao", "Tạo danh sách thay đổi trước/sau"],
-            ["Chờ người duyệt", "Người duyệt phải khác bạn"],
-          ].map(([a, b]) => (
-            <div key={a} className="stack gap-2">
-              <span>{a}</span>
-              <span className="t-small c-3">{b}</span>
-            </div>
-          ))}
-        </section>
+        !busy && (
+          <NextSteps
+            title="Sau khi bấm Tạo run"
+            items={[
+              ["Agent lập kế hoạch", `Chỉ đọc dữ liệu trong phạm vi chi nhánh ${branch || "của bạn"}`],
+              ["Kiểm tra rule (Z3)", "Vi phạm sẽ được agent sửa trong giới hạn"],
+              ["Mô phỏng trên bản sao", "Tạo danh sách thay đổi trước/sau"],
+              ["Chờ người duyệt", "Người duyệt phải khác bạn"],
+            ]}
+          />
+        )
       }
     >
       <form className="stack gap-28" onSubmit={submit}>
         <PageHeader
           title="Tạo run mới"
-          subtitle="Mô tả việc cần đối soát trong một lần gửi. Hệ thống không trò chuyện qua lại; nếu yêu cầu chưa rõ, run sẽ dừng ở trạng thái Cần xem lại."
+          subtitle={busy ? query : "Kiểm tra yêu cầu và dữ liệu lấy từ chat, rồi tạo run. Nếu yêu cầu chưa rõ, run sẽ dừng ở trạng thái Cần xem lại."}
           actions={
             <Button type="submit" variant="primary" disabled={!valid || busy}>
               {busy ? "Đang tạo run…" : "Tạo run"}
@@ -144,19 +192,21 @@ export function NewRunPage() {
         {error !== null && <ErrorAlert error={error} />}
         {busy ? (
           <Card>
-            <div className="empty" role="status" aria-live="polite">
+            <div className="empty" role="status" aria-live="polite" style={{ padding: "56px 0", gap: 16 }}>
+              <img className="spinner" src={spinner} alt="" />
               <span className="t-h2" style={{ color: "var(--color-text-1)" }}>
                 Hệ thống đang chuẩn bị run
               </span>
               <p style={{ maxWidth: 520 }}>
-                Lập kế hoạch, kiểm tra rule và mô phỏng diễn ra trong một yêu cầu. Kết quả và trace hiện khi xong. Nếu mất kết nối, gửi lại sẽ dùng cùng mã chống trùng.
+                Lập kế hoạch, kiểm tra rule và mô phỏng diễn ra trong một yêu cầu. Màn này không hiển thị tiến độ giả; kết quả và trace sẽ hiện khi xong.
               </p>
+              <p className="t-small">Nếu mất kết nối, gửi lại cùng yêu cầu ở màn này; hệ thống không tạo run trùng.</p>
             </div>
           </Card>
         ) : (
           <>
-            <Card title="Yêu cầu">
-              <Field label="Bạn muốn hệ thống làm gì?" hint="Agent chỉ đề xuất. Mọi thay đổi phải qua kiểm tra rule, mô phỏng và người duyệt.">
+            <Card title="Yêu cầu" extra={draft && <Tag color="blue">Lấy từ chat nạp dữ liệu</Tag>}>
+              <Field label="Yêu cầu cho agent" hint="Bạn sửa được trước khi tạo run. Agent chỉ đề xuất; mọi thay đổi phải qua kiểm tra rule, mô phỏng và người duyệt.">
                 {(id) => (
                   <Textarea
                     id={id}
@@ -184,10 +234,27 @@ export function NewRunPage() {
                 </Field>
               </div>
             </Card>
-            <Card title="Dữ liệu dùng cho run" extra={<ApiGapTag />}>
-              <Field label="Mã lần nạp đã xác nhận" hint="Cách nhau bằng dấu phẩy. Cần GET /imports để chọn từ danh sách.">
-                {(id) => <Input id={id} value={imports} placeholder="imp_4a20, imp_39fe" onChange={(e) => setImports(e.target.value)} />}
-              </Field>
+            <Card title="Dữ liệu dùng cho run" extra={isNotImplemented(imports.error) && <ApiGapTag />}>
+              {imports.loading && <Loading />}
+              {choices?.length === 0 && <p className="c-3">Chưa có tệp nào được xác nhận mapping.</p>}
+              {choices?.map((i) => (
+                <Checkbox
+                  key={i.import_id}
+                  label={`${i.filename} · ${i.row_count.toLocaleString("vi-VN")} dòng · đã xác nhận`}
+                  checked={picked.includes(i.import_id)}
+                  onChange={(on) => setPicked((prev) => (on ? [...prev, i.import_id] : prev.filter((x) => x !== i.import_id)))}
+                />
+              ))}
+              {waiting.length > 0 && (
+                <Alert type="warning" title={`${waiting.join(", ")} chưa được xác nhận mapping`}>
+                  Tệp này chưa dùng được cho run. Chờ admin xác nhận rồi mở lại màn này.
+                </Alert>
+              )}
+              {imports.error !== null && (
+                <Field label="Mã lần nạp đã xác nhận" hint="Cách nhau bằng dấu phẩy. Không tải được danh sách lần nạp để chọn.">
+                  {(id) => <Input id={id} value={typed} placeholder="imp_4a20, imp_39fe" onChange={(e) => setTyped(e.target.value)} />}
+                </Field>
+              )}
               <Switch label="Cho phép hoàn tất một phần" checked={partial} onChange={setPartial} />
               <p className="t-small c-3">Bật khi chấp nhận ghi phần an toàn và để lại phần chưa đủ chứng cứ cho báo cáo.</p>
             </Card>
@@ -198,418 +265,108 @@ export function NewRunPage() {
   );
 }
 
-/* Figma 4.8 / 5.1 — lists need GET /runs. */
-export function RunsListPage({ inbox }: { inbox: boolean }) {
+type Filter = "all" | "awaiting" | "done" | "stopped";
+function inFilter(f: Filter, r: RunListItem): boolean {
+  const group = STATUS_META[r.status].group;
+  if (f === "awaiting") return r.status === "AWAITING_APPROVAL";
+  if (f === "done") return group === "done";
+  if (f === "stopped") return group === "stopped" || r.status === "DRIFTED";
+  return true;
+}
+
+/* Figma 4.8 — GET /runs. A requester sees their own runs; approvers and admins see every run in scope. */
+export function RunsListPage() {
+  const { can, user } = useSession();
+  const mine = can("requester") && !can("approver");
+  const runs = useApi(() => api.listRuns({ mine }), [mine]);
+  const [filter, setFilter] = useState<Filter>("all");
+  const gap = isNotImplemented(runs.error);
+  const title = mine ? "Runs của tôi" : "Runs";
+  const scope = `chi nhánh ${user?.branch_ids.join(", ") || "—"}`;
   return (
-    <AppShell crumbs={["Làm việc", inbox ? "Hộp duyệt" : "Runs"]} active={inbox ? "inbox" : "runs"}>
+    <AppShell crumbs={["Runs", title]} active="runs" panel={<ActivityPanel />}>
       <PageHeader
-        title={inbox ? "Hộp duyệt" : "Runs của tôi"}
-        subtitle={inbox ? "Run đang chờ bạn duyệt. Bạn không duyệt được run do chính mình tạo." : "Các run bạn đã tạo."}
-        badge={<ApiGapTag />}
+        title={title}
+        subtitle={mine ? `Các run bạn đã tạo trong ${scope}.` : `Các run trong ${scope}.`}
+        badge={gap && <ApiGapTag />}
         actions={
-          inbox ? undefined : (
+          can("requester") ? (
             <Button variant="primary" onClick={() => navigate("/runs/new")}>
               Tạo run
             </Button>
-          )
+          ) : undefined
         }
       />
-      <ListApiGap
-        what={inbox ? "run chờ duyệt" : "run"}
-        endpoint={inbox ? "GET /api/v1/runs?status=AWAITING_APPROVAL" : "GET /api/v1/runs?created_by=me"}
-        lookup={<RunLookup target={(id) => `/runs/${encodeURIComponent(id)}`} />}
-      />
+      {runs.loading && <Loading />}
+      {gap && <ListApiGap what="run" endpoint={`GET /api/v1/runs${mine ? "?mine=true" : ""}`} lookup={<RunLookup target={(id) => `/runs/${encodeURIComponent(id)}`} />} />}
+      {runs.error !== null && !gap && <ErrorAlert error={runs.error} onRetry={runs.reload} />}
+      {runs.data && (
+        <>
+          <Tabs
+            value={filter}
+            onChange={setFilter}
+            items={[
+              { id: "all", label: "Tất cả" },
+              { id: "awaiting", label: "Chờ duyệt" },
+              { id: "done", label: "Đã ghi sổ" },
+              { id: "stopped", label: "Dừng / lỗi" },
+            ]}
+          />
+          <Card plain>
+            <Table
+              rowKey={(r) => r.run_id}
+              rows={runs.data.items.filter((r) => inFilter(filter, r))}
+              columns={RUN_COLUMNS}
+              onRowClick={openRun}
+              empty={<p className="empty">Không có run nào ở mục này.</p>}
+            />
+          </Card>
+        </>
+      )}
     </AppShell>
   );
 }
 
-/* ---------- Run detail (Figma 4.4 – 4.7, 5.2 – 5.7) ---------- */
-
-type StepsDef = { status: StepStatus; title: string; description?: string }[];
-
-function stepsFor(status: RunStatus): StepsDef {
-  const base = (s: [StepStatus, StepStatus, StepStatus, StepStatus], titles = ["Chuẩn bị", "Chờ duyệt", "Đã duyệt", "Đã ghi sổ"]) =>
-    s.map((st, i) => ({ status: st, title: titles[i] }));
-  switch (status) {
-    case "PREPARING":
-      return base(["process", "wait", "wait", "wait"]);
-    case "AWAITING_APPROVAL":
-      return base(["finish", "process", "wait", "wait"]);
-    case "APPROVED":
-      return base(["finish", "finish", "process", "wait"]);
-    case "COMMITTED":
-    case "PARTIAL_COMPLETED":
-      return base(["finish", "finish", "finish", "finish"]);
-    case "REJECTED":
-      return base(["finish", "error", "wait", "wait"], ["Chuẩn bị", "Bị từ chối", "Đã duyệt", "Đã ghi sổ"]);
-    case "DRIFTED":
-      return base(["finish", "finish", "error", "wait"], ["Chuẩn bị", "Chờ duyệt", "Dữ liệu đã đổi", "Đã ghi sổ"]);
-    case "ROLLED_BACK":
-      return base(["finish", "finish", "finish", "error"], ["Chuẩn bị", "Chờ duyệt", "Đã duyệt", "Đã hoàn tác"]);
-    default:
-      return base(["error", "wait", "wait", "wait"], [STATUS_META[status].label, "Chờ duyệt", "Đã duyệt", "Đã ghi sổ"]);
-  }
-}
-
-function StatusAlert({ run, isApprover }: { run: RunDetailResponse; isApprover: boolean }) {
-  switch (run.status) {
-    case "PREPARING":
-      return <Alert title="Run đang được chuẩn bị">Chưa thể duyệt hay ghi sổ.</Alert>;
-    case "AWAITING_APPROVAL":
-      return isApprover ? (
-        <Alert title="Kiểm tra trước khi duyệt">
-          Duyệt gắn với đúng gói {shortHash(run.package_hash)}. Server từ chối nếu bạn chính là người gửi.
-        </Alert>
-      ) : (
-        <Alert title="Đang chờ người duyệt">Bạn không thể tự duyệt run của mình. Người duyệt khác sẽ duyệt đúng gói {shortHash(run.package_hash)}.</Alert>
-      );
-    case "APPROVED":
-      return <Alert title="Ghi sổ sẽ kiểm tra lại trước khi ghi">Hệ thống kiểm tra quyền hiện tại, phiên bản dữ liệu và chứng cứ. Nếu có thay đổi, run chuyển sang Dữ liệu đã đổi và không ghi gì.</Alert>;
-    case "COMMITTED":
-      return <Alert type="success" title="Đã ghi sổ">Thay đổi đã ghi khớp với gói đã duyệt.</Alert>;
-    case "PARTIAL_COMPLETED":
-      return <Alert type="warning" title="Hoàn tất một phần">Phần chưa đủ điều kiện được để lại trong báo cáo.</Alert>;
-    case "DRIFTED":
-      return <Alert type="warning" title="Dữ liệu đã thay đổi sau khi duyệt">Duyệt cũ hết hiệu lực; không có gì được ghi. Chạy lại để tạo run mới và duyệt lại.</Alert>;
-    case "SAFE_STOP":
-      return <Alert type="warning" title="Dừng an toàn">Không tìm được kế hoạch hợp lệ trong giới hạn cho phép. Không có gói để duyệt và không có gì được ghi.</Alert>;
-    case "NEEDS_REVIEW":
-      return <Alert type="warning" title="Yêu cầu cần xem lại">Hệ thống không tự mở rộng phạm vi. Sửa yêu cầu và tạo run mới.</Alert>;
-    case "NOTHING_TO_DO":
-      return <Alert title="Không cần thay đổi">Dữ liệu đã khớp, không có gì để ghi.</Alert>;
-    case "REJECTED":
-      return <Alert type="error" title="Run bị từ chối">Người duyệt đã từ chối gói này.</Alert>;
-    case "ROLLED_BACK":
-      return <Alert type="error" title="Đã hoàn tác">Kết quả ghi không khớp diff đã duyệt nên giao dịch được hoàn tác.</Alert>;
-    case "FAILED":
-      return <Alert type="error" title="Run lỗi">Xem trace để biết lý do.</Alert>;
-  }
-}
-
-function fieldSummary(change: RowChange, side: "before" | "after"): string {
-  const rec = change[side];
-  if (!rec) return "—";
-  const fields = change.changed_fields.length ? change.changed_fields : Object.keys(rec);
-  return fields
-    .map((f) => {
-      const v = rec[f];
-      return typeof v === "number" && /amount|vnd/i.test(f) ? formatVnd(v) : String(v ?? "—");
-    })
-    .join(", ");
-}
-
-const OP_LABEL: Record<RowChange["op"], string> = { INSERT: "Thêm", UPDATE: "Cập nhật", DELETE: "Xoá" };
-
-function DiffTable({ run }: { run: RunDetailResponse }) {
-  const repaired = new Set(run.repairs.flatMap((r) => r.edits.map((e) => e.target_action_id)));
+/* Figma 5.1 — GET /approvals/inbox. The server already leaves out runs created by this approver. */
+export function InboxPage() {
+  const { user } = useSession();
+  const inbox = useApi(() => api.getApprovalsInbox(), []);
+  const d = inbox.data;
+  const gap = isNotImplemented(inbox.error);
   return (
-    <Card plain>
-      <Table
-        rowKey={(r) => `${r.table}:${r.pk}:${r.op}`}
-        rows={run.diff}
-        empty={<p className="empty">Chưa có thay đổi nào để hiển thị.</p>}
-        columns={[
-          { header: "Bảng", width: 170, mono: true, render: (r) => r.table },
-          { header: "Khoá", width: 110, mono: true, render: (r) => r.pk },
-          {
-            header: "Thay đổi",
-            render: (r) => (
-              <span title={r.changed_fields.join(", ")}>
-                {OP_LABEL[r.op]} <span className="t-mono c-3">{r.changed_fields.join(", ") || "toàn bộ"}</span>
-              </span>
-            ),
-          },
-          { header: "Trước", width: 130, align: "right", render: (r) => fieldSummary(r, "before") },
-          { header: "Sau", width: 130, align: "right", render: (r) => fieldSummary(r, "after") },
-          {
-            header: "Ghi chú",
-            width: 120,
-            render: (r) =>
-              r.action_id && repaired.has(r.action_id) ? (
-                <Tag color="turquoise">Agent đã sửa</Tag>
-              ) : r.induced ? (
-                <Tag>Gián tiếp</Tag>
-              ) : (
-                <span className="c-4">—</span>
-              ),
-          },
-        ]}
+    <AppShell crumbs={["Làm việc", "Hộp duyệt"]} active="inbox" panel={<ActivityPanel />}>
+      <PageHeader
+        title="Hộp duyệt"
+        subtitle={`Run của chi nhánh ${user?.branch_ids.join(", ") || "—"} đang chờ bạn. Bạn không thấy run do chính mình tạo.`}
+        badge={gap && <ApiGapTag />}
       />
-      <p className="t-small c-3" style={{ padding: "0 12px" }}>
-        {run.receipt ? "Đây là thay đổi đã ghi." : "Đây là kết quả mô phỏng trên bản sao. Chưa có gì được ghi vào sổ."}
-      </p>
-    </Card>
-  );
-}
-
-function CheckTab({ run }: { run: RunDetailResponse }) {
-  return (
-    <>
-      <Card title="Vi phạm tìm thấy">
-        <Table
-          rowKey={(v) => `${v.code}:${v.rule_id}:${v.action_id ?? ""}`}
-          rows={run.violations}
-          empty={<p className="c-3">Không có vi phạm.</p>}
-          columns={[
-            { header: "Mã", width: 230, mono: true, render: (v) => v.code },
-            { header: "Rule", width: 130, mono: true, render: (v) => v.rule_id },
-            { header: "Chi tiết", render: (v) => v.sanitized_detail },
-            { header: "Giai đoạn", width: 120, render: (v) => v.stage },
-            {
-              header: "Kết quả",
-              width: 140,
-              render: (v) =>
-                v.baseline_delta === "RESOLVED" ? <Tag color="success">Đã sửa</Tag> : <Tag color={v.severity === "HARD" ? "danger" : "warning"}>{v.severity}</Tag>,
-            },
-          ]}
-        />
-      </Card>
-      {run.repairs.map((rep, i) => (
-        <Card key={i} title="Agent đã sửa kế hoạch" extra={<Tag color="turquoise">EPCR · {rep.attempts} lần</Tag>}>
-          <Table
-            rowKey={(e) => `${e.op}:${e.target_action_id}`}
-            rows={rep.edits}
-            empty={<p className="c-3">{rep.reason}</p>}
-            columns={[
-              { header: "Thao tác", width: 110, mono: true, render: (e) => e.op },
-              { header: "Hành động", width: 110, mono: true, render: (e) => e.target_action_id },
-              { header: "Lý do", render: (e) => e.reason },
-            ]}
-          />
-          <Descriptions
-            items={[
-              ["Solver", `${rep.status} · ${rep.elapsed_ms} ms`, true],
-              ["Bản sửa", `${rep.original_revision} → ${rep.repaired_revision ?? "—"}`],
-              ["Vi phạm còn lại", String(rep.remaining_violations.length)],
-            ]}
-          />
-        </Card>
-      ))}
-    </>
-  );
-}
-
-function CasesTab({ run }: { run: RunDetailResponse }) {
-  return (
-    <Card plain>
-      <Table
-        rowKey={(c) => c.case_id}
-        rows={run.cases}
-        onRowClick={() => navigate(`/runs/${encodeURIComponent(run.run_id)}/cases`)}
-        empty={<p className="empty">Run này không có case.</p>}
-        columns={[
-          { header: "Case", width: 120, mono: true, render: (c) => c.case_id },
-          { header: "Loại", render: (c) => c.discrepancy_type },
-          { header: "Số tiền", width: 140, align: "right", render: (c) => formatVnd(c.amount_vnd) },
-          { header: "Trạng thái", width: 160, render: (c) => <Tag color="warning">{c.status}</Tag> },
-        ]}
-      />
-    </Card>
-  );
-}
-
-function TechTab({ run }: { run: RunDetailResponse }) {
-  return (
-    <Card title="Chi tiết kỹ thuật">
-      <Descriptions
-        items={[
-          ["Mã run", run.run_id, true],
-          ["Run gốc", run.parent_run_id ?? "—", true],
-          ["Gói thay đổi", run.package_hash ?? "—", true],
-          ["Bản sửa", String(run.revision)],
-          ["Nguồn kế hoạch", run.plan?.source ?? "—", true],
-          ["Số hành động", String(run.plan?.actions.length ?? 0)],
-          ["Mục tiêu chưa đạt", run.unresolved_goals.join(", ") || "—", true],
-          ["Biên nhận", run.receipt ? `${run.receipt.receipt_id} · dữ liệu ${run.receipt.data_version_before} → ${run.receipt.data_version_after}` : "—", true],
-        ]}
-      />
-    </Card>
-  );
-}
-
-export function RunDetailPage({ runId }: { runId: string }) {
-  const { can } = useSession();
-  const isApprover = can("approver");
-  const run = useApi(() => api.getRun(runId), [runId]);
-  const [tab, setTab] = useState<"changes" | "check" | "cases" | "tech">("changes");
-  const [modal, setModal] = useState<"reject" | "commit" | null>(null);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const commitKey = useRef<string | null>(null);
-
-  const r = run.data;
-
-  async function decide(approved: boolean) {
-    if (!r?.package_hash || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.decideRun(r.run_id, { package_hash: r.package_hash, approved, reason: approved ? undefined : reason.trim() });
-      setModal(null);
-      setToast(approved ? "Đã duyệt gói thay đổi" : "Đã từ chối run");
-      run.reload();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function commit() {
-    if (!r?.package_hash || busy) return;
-    commitKey.current ??= newIdempotencyKey(`commit-${r.run_id}`);
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.commitRun(r.run_id, { package_hash: r.package_hash }, commitKey.current);
-      setModal(null);
-      setToast(res.drift_detected ? "Dữ liệu đã đổi, không ghi gì" : res.rolled_back ? "Đã hoàn tác" : `Đã ghi sổ ${r.run_id}`);
-      run.reload();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function retry() {
-    if (!r || busy) return;
-    setBusy(true);
-    try {
-      const res = await api.retryRun(r.run_id);
-      navigate(`/runs/${encodeURIComponent(res.run_id)}`);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const canDecide = isApprover && r?.status === "AWAITING_APPROVAL" && Boolean(r.package_hash);
-  const canCommit = isApprover && r?.status === "APPROVED" && Boolean(r.package_hash);
-  const actions = r && (
-    <>
-      <Button onClick={() => navigate(`/runs/${encodeURIComponent(r.run_id)}/cases`)}>Xem case ({r.cases.length})</Button>
-      {(r.status === "COMMITTED" || r.status === "PARTIAL_COMPLETED" || r.status === "SAFE_STOP") && (
-        <Button onClick={() => navigate(`/runs/${encodeURIComponent(r.run_id)}/report`)}>Xem báo cáo</Button>
-      )}
-      {canDecide && (
+      {inbox.loading && <Loading />}
+      {gap && <ListApiGap what="run chờ duyệt" endpoint="GET /api/v1/approvals/inbox" lookup={<RunLookup target={(id) => `/runs/${encodeURIComponent(id)}/approval`} />} />}
+      {inbox.error !== null && !gap && <ErrorAlert error={inbox.error} onRetry={inbox.reload} />}
+      {d && (
         <>
-          <Button variant="outline" onClick={() => setModal("reject")} disabled={busy}>
-            Từ chối
-          </Button>
-          <Button variant="primary" onClick={() => decide(true)} disabled={busy}>
-            Duyệt gói này
-          </Button>
+          <div className="grid-3">
+            <Stat title="Chờ bạn duyệt" value={d.awaiting_count} hint={d.oldest_awaiting_at ? `cũ nhất từ ${formatRelative(d.oldest_awaiting_at).toLowerCase()}` : "không có run chờ"} />
+            <Stat title="Đã duyệt, chờ ghi sổ" value={d.approved_pending_commit_count} hint={d.approved_run_ids?.join(", ") || "—"} tint="turquoise" />
+            <Stat title="Đã ghi sổ tuần này" value={d.committed_this_week_count} hint={formatVnd(d.committed_this_week_vnd, true)} />
+          </div>
+          <Card plain>
+            <Table
+              rowKey={(r) => r.run_id}
+              rows={d.items}
+              onRowClick={(r) => navigate(`/runs/${encodeURIComponent(r.run_id)}/approval`)}
+              empty={<p className="empty">Không có run nào chờ bạn.</p>}
+              columns={[
+                { header: "Run", width: 120, mono: true, render: (r) => r.run_id },
+                { header: "Yêu cầu", render: (r) => <span title={r.title}>{r.title}</span> },
+                { header: "Người gửi", width: 130, render: (r) => r.created_by },
+                { header: "Thay đổi", width: 90, align: "right", render: (r) => r.change_count ?? "—" },
+                { header: "Phân bổ", width: 120, align: "right", render: (r) => formatVnd(r.allocated_vnd) },
+                { header: "Trạng thái", width: 170, render: (r) => <StatusBadge status={r.status} /> },
+              ]}
+            />
+          </Card>
         </>
-      )}
-      {canCommit && (
-        <Button variant="primary" onClick={() => setModal("commit")} disabled={busy}>
-          Ghi sổ
-        </Button>
-      )}
-      {r.status === "DRIFTED" && (
-        <Button variant="primary" onClick={retry} disabled={busy}>
-          Chạy lại trên dữ liệu mới
-        </Button>
-      )}
-      {(r.status === "SAFE_STOP" || r.status === "NEEDS_REVIEW") && can("requester") && (
-        <Button variant="primary" onClick={() => navigate("/runs/new")}>
-          Tạo run mới
-        </Button>
-      )}
-    </>
-  );
-
-  return (
-    <AppShell
-      crumbs={[isApprover && !can("requester") ? "Hộp duyệt" : "Runs", runId]}
-      active={isApprover && !can("requester") ? "inbox" : "runs"}
-      panel={r && <TracePanel events={r.trace} />}
-    >
-      {toast && <Toast onDone={() => setToast(null)}>{toast}</Toast>}
-      {run.loading && <Loading />}
-      {run.error !== null && <ErrorAlert error={run.error} onRetry={run.reload} />}
-      {r && (
-        <>
-          <PageHeader title={`Run ${r.run_id}`} subtitle={`Bản sửa ${r.revision} · gói ${shortHash(r.package_hash)}`} badge={<StatusBadge status={r.status} />} actions={actions} />
-          <Steps items={stepsFor(r.status)} />
-          <StatusAlert run={r} isApprover={isApprover} />
-          {error !== null && <ErrorAlert error={error} />}
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            items={[
-              { id: "changes", label: `Thay đổi (${r.diff.length})` },
-              { id: "check", label: "Kiểm tra & sửa" },
-              { id: "cases", label: `Case (${r.cases.length})` },
-              { id: "tech", label: "Chi tiết kỹ thuật" },
-            ]}
-          />
-          {tab === "changes" && (r.status === "SAFE_STOP" || r.status === "FAILED" ? <Alert type="warning" title="Run không có diff để duyệt." /> : <DiffTable run={r} />)}
-          {tab === "check" && <CheckTab run={r} />}
-          {tab === "cases" && <CasesTab run={r} />}
-          {tab === "tech" && <TechTab run={r} />}
-          {r.receipt && (
-            <Card title="Biên nhận">
-              <Descriptions
-                items={[
-                  ["Mã biên nhận", r.receipt.receipt_id, true],
-                  ["Ghi bởi", `${r.receipt.committed_by} · ${formatDateTime(r.receipt.committed_at)}`],
-                  ["Phiên bản dữ liệu", `${r.receipt.data_version_before} → ${r.receipt.data_version_after}`, true],
-                  ["Đầu chuỗi nhật ký", shortHash(r.receipt.audit_head_hash), true],
-                  ["Mã chống ghi trùng", r.receipt.idempotency_key, true],
-                ]}
-              />
-            </Card>
-          )}
-        </>
-      )}
-
-      {modal === "reject" && r && (
-        <Modal
-          title={`Từ chối ${r.run_id}`}
-          subtitle="Run sẽ chuyển sang Bị từ chối. Người gửi thấy lý do của bạn."
-          onClose={() => setModal(null)}
-          footer={
-            <>
-              <Button variant="text" onClick={() => setModal(null)}>
-                Huỷ
-              </Button>
-              <Button variant="danger" onClick={() => decide(false)} disabled={busy || !reason.trim()}>
-                Từ chối
-              </Button>
-            </>
-          }
-        >
-          <Field label="Lý do từ chối" hint="Bắt buộc. Ghi vào nhật ký kiểm toán.">
-            {(id) => <Textarea id={id} value={reason} onChange={(e) => setReason(e.target.value)} />}
-          </Field>
-        </Modal>
-      )}
-      {modal === "commit" && r && (
-        <Modal
-          title={`Ghi sổ ${r.run_id}`}
-          subtitle={`${r.diff.length} thay đổi sẽ được ghi trong một giao dịch.`}
-          onClose={() => setModal(null)}
-          footer={
-            <>
-              <Button variant="text" onClick={() => setModal(null)}>
-                Huỷ
-              </Button>
-              <Button variant="primary" onClick={commit} disabled={busy}>
-                {busy ? "Đang ghi…" : "Ghi sổ"}
-              </Button>
-            </>
-          }
-        >
-          <Descriptions items={[["Gói thay đổi", shortHash(r.package_hash), true], ["Bản sửa", String(r.revision)]]} />
-          <Alert type="warning" title="Không hoàn tác bằng nút này">
-            Sau khi ghi, muốn đảo ngược phải tạo run mới và duyệt lại.
-          </Alert>
-        </Modal>
       )}
     </AppShell>
   );

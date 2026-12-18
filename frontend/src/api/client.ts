@@ -3,31 +3,48 @@ import type {
   ApprovalDecisionRequest,
   ApprovalDecisionResponse,
   CommitRunRequest,
-  CommitRunResponse,
   ConfirmMatchRequest,
   ConfirmMatchResponse,
   ConfirmMappingRequest,
   ConfirmMappingResponse,
-  CreateRunRequest,
   CreateRunResponse,
   HealthResponse,
-  ImportMetadataResponse,
-  ImportSchemaPreviewResponse,
   ImportSourceType,
   ImportUploadResponse,
   PlanDiffResponse,
-  ReportResponse,
   RetryRunResponse,
-  RuleValidationRequest,
   RuleValidationResponse,
   RunAuditResponse,
-  RunCasesResponse,
-  RunDetailResponse,
-  RunEvidenceResponse,
   RunTraceResponse,
   SessionLoginRequest,
   SessionLoginResponse,
 } from "./types";
+import type {
+  AcceptInvitationRequest,
+  AcceptInvitationResponse,
+  ActivityResponse,
+  ApprovalsInboxResponse,
+  CommitPreview,
+  CommitResult,
+  CreateRunInput,
+  DashboardSummary,
+  EvidenceView,
+  ImportListResponse,
+  ImportMetadata,
+  ImportSchemaPreview,
+  IntakeSession,
+  IntakeSessionListResponse,
+  MatchCandidatesResponse,
+  PlanListResponse,
+  PlanRevisionDetail,
+  ReconciliationResponse,
+  ReportView,
+  RuleValidationInput,
+  RunCases,
+  RunDetail,
+  RunListResponse,
+  SubmitIntakeResponse,
+} from "./planned";
 import { tokenStore } from "./tokenStore";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
@@ -106,6 +123,15 @@ export class DataGuardApiClient {
           request_id: response.headers.get("X-Request-ID") ?? "unknown",
         };
       }
+      // The API always answers with a coded envelope. A 404/405 without one means the route itself does not
+      // exist on this backend, which is different from "record not found or out of scope".
+      if ((response.status === 404 || response.status === 405) && !errorPayload?.code) {
+        throw new DataGuardApiError(501, {
+          code: "ENDPOINT_NOT_AVAILABLE",
+          message: `${init.method ?? "GET"} ${path.split("?")[0]} is not available on this backend`,
+          request_id: response.headers.get("X-Request-ID") ?? "unknown",
+        });
+      }
       throw new DataGuardApiError(response.status, errorPayload);
     }
 
@@ -137,16 +163,16 @@ export class DataGuardApiClient {
     return this.request<ImportUploadResponse>("/imports", { method: "POST", body: form });
   }
 
-  getImport(importId: string): Promise<ImportMetadataResponse> {
-    return this.request<ImportMetadataResponse>(`/imports/${encodeURIComponent(importId)}`);
+  getImport(importId: string): Promise<ImportMetadata> {
+    return this.request<ImportMetadata>(`/imports/${encodeURIComponent(importId)}`);
   }
 
   getImportSchema(
     importId: string,
     entity?: ConfirmMappingRequest["entity"],
-  ): Promise<ImportSchemaPreviewResponse> {
+  ): Promise<ImportSchemaPreview> {
     const query = entity ? `?entity=${encodeURIComponent(entity)}` : "";
-    return this.request<ImportSchemaPreviewResponse>(
+    return this.request<ImportSchemaPreview>(
       `/imports/${encodeURIComponent(importId)}/schema${query}`,
     );
   }
@@ -161,7 +187,7 @@ export class DataGuardApiClient {
     );
   }
 
-  createRun(payload: CreateRunRequest, idempotencyKey?: string): Promise<CreateRunResponse> {
+  createRun(payload: CreateRunInput, idempotencyKey?: string): Promise<CreateRunResponse> {
     const headers: Record<string, string> = {};
     if (idempotencyKey) {
       headers["Idempotency-Key"] = idempotencyKey;
@@ -173,8 +199,8 @@ export class DataGuardApiClient {
     );
   }
 
-  getRun(runId: string): Promise<RunDetailResponse> {
-    return this.request<RunDetailResponse>(`/runs/${encodeURIComponent(runId)}`);
+  getRun(runId: string): Promise<RunDetail> {
+    return this.request<RunDetail>(`/runs/${encodeURIComponent(runId)}`);
   }
 
   decideRun(
@@ -191,8 +217,8 @@ export class DataGuardApiClient {
     runId: string,
     payload: CommitRunRequest,
     idempotencyKey: string,
-  ): Promise<CommitRunResponse> {
-    return this.request<CommitRunResponse>(
+  ): Promise<CommitResult> {
+    return this.request<CommitResult>(
       `/runs/${encodeURIComponent(runId)}/commit`,
       { method: "POST", body: JSON.stringify(payload) },
       { "Idempotency-Key": idempotencyKey },
@@ -205,8 +231,8 @@ export class DataGuardApiClient {
     );
   }
 
-  getReport(runId: string, format: "json" | "markdown" = "json"): Promise<ReportResponse> {
-    return this.request<ReportResponse>(
+  getReport(runId: string, format: "json" | "markdown" = "json"): Promise<ReportView> {
+    return this.request<ReportView>(
       `/runs/${encodeURIComponent(runId)}/report?format=${format}`,
     );
   }
@@ -219,12 +245,12 @@ export class DataGuardApiClient {
     return this.request<RunTraceResponse>(`/runs/${encodeURIComponent(runId)}/trace`);
   }
 
-  getRunCases(runId: string): Promise<RunCasesResponse> {
-    return this.request<RunCasesResponse>(`/runs/${encodeURIComponent(runId)}/cases`);
+  getRunCases(runId: string): Promise<RunCases> {
+    return this.request<RunCases>(`/runs/${encodeURIComponent(runId)}/cases`);
   }
 
-  getEvidence(runId: string, evidenceId: string): Promise<RunEvidenceResponse> {
-    return this.request<RunEvidenceResponse>(
+  getEvidence(runId: string, evidenceId: string): Promise<{ run_id: string; evidence: EvidenceView }> {
+    return this.request<{ run_id: string; evidence: EvidenceView }>(
       `/runs/${encodeURIComponent(runId)}/evidence/${encodeURIComponent(evidenceId)}`,
     );
   }
@@ -242,11 +268,93 @@ export class DataGuardApiClient {
     });
   }
 
-  validateRule(payload: RuleValidationRequest): Promise<RuleValidationResponse> {
+  validateRule(payload: RuleValidationInput): Promise<RuleValidationResponse> {
     return this.request<RuleValidationResponse>("/rules/validate", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  }
+
+  /* ---------- Planned endpoints (see planned.ts). Until the backend ships them they surface as 501. ---------- */
+
+  acceptInvitation(code: string, payload: AcceptInvitationRequest): Promise<AcceptInvitationResponse> {
+    return this.request(`/auth/invitations/${encodeURIComponent(code)}/accept`, { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  listIntakeSessions(): Promise<IntakeSessionListResponse> {
+    return this.request("/intake/sessions");
+  }
+
+  createIntakeSession(): Promise<IntakeSession> {
+    return this.request("/intake/sessions", { method: "POST" });
+  }
+
+  getIntakeSession(sessionId: string): Promise<IntakeSession> {
+    return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** Text is the user's request; files travel as separate parts and are never merged into it. */
+  sendIntakeMessage(sessionId: string, message: { text: string; files: File[]; optionId?: string; clientMessageId: string }): Promise<unknown> {
+    const form = new FormData();
+    form.append("text", message.text);
+    // Same id on a resend, so a message whose reply was lost is not stored twice.
+    form.append("client_message_id", message.clientMessageId);
+    if (message.optionId) form.append("option_id", message.optionId);
+    message.files.forEach((f) => form.append("files", f));
+    return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}/messages`, { method: "POST", body: form });
+  }
+
+  submitIntake(sessionId: string): Promise<SubmitIntakeResponse> {
+    return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}/submit`, { method: "POST" });
+  }
+
+  listImports(status?: "pending" | "confirmed" | "rejected"): Promise<ImportListResponse> {
+    return this.request(`/imports${status ? `?status=${status}` : ""}`);
+  }
+
+  rejectMapping(importId: string, reason: string): Promise<unknown> {
+    return this.request(`/imports/${encodeURIComponent(importId)}/mapping/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+  }
+
+  listRuns(filter: { mine?: boolean } = {}): Promise<RunListResponse> {
+    return this.request(`/runs${filter.mine ? "?mine=true" : ""}`);
+  }
+
+  getApprovalsInbox(): Promise<ApprovalsInboxResponse> {
+    return this.request("/approvals/inbox");
+  }
+
+  getDashboardSummary(): Promise<DashboardSummary> {
+    return this.request("/dashboard/summary");
+  }
+
+  getActivity(): Promise<ActivityResponse> {
+    return this.request("/activity");
+  }
+
+  getReconciliation(runId: string): Promise<ReconciliationResponse> {
+    return this.request(`/runs/${encodeURIComponent(runId)}/reconciliation`);
+  }
+
+  listPlans(runId: string): Promise<PlanListResponse> {
+    return this.request(`/runs/${encodeURIComponent(runId)}/plans`);
+  }
+
+  getPlan(runId: string, revision: number): Promise<PlanRevisionDetail> {
+    return this.request(`/runs/${encodeURIComponent(runId)}/plans/${revision}`);
+  }
+
+  getMatchCandidates(runId: string, caseId: string): Promise<MatchCandidatesResponse> {
+    return this.request(`/runs/${encodeURIComponent(runId)}/cases/${encodeURIComponent(caseId)}/candidates`);
+  }
+
+  getCommitPreview(runId: string): Promise<CommitPreview> {
+    return this.request(`/runs/${encodeURIComponent(runId)}/commit-preview`);
+  }
+
+  /** Raw attachment text; downloaded as-is, never rendered. */
+  getReportFile(runId: string, name: string): Promise<unknown> {
+    return this.request(`/runs/${encodeURIComponent(runId)}/report/files/${encodeURIComponent(name)}`);
   }
 }
 

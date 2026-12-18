@@ -1,27 +1,27 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { AuthLayout } from "../layout/AuthLayout";
-import { Alert, ApiGapTag } from "../components/ui";
+import { Alert, ApiGapTag, ResultIcon } from "../components/ui";
+import { api } from "../app/api";
 import { useSession } from "../app/session";
-import { describeError } from "../app/format";
+import { describeError, isNotImplemented } from "../app/format";
 import { Link, navigate } from "../app/router";
+import type { AcceptInvitationResponse } from "../api/planned";
+import type { Role } from "../api/types";
 
-function PasswordInput({ value, onChange, placeholder, id }: { value: string; onChange: (v: string) => void; placeholder: string; id: string }) {
+function FloatField({ label, value, onChange, secret, ...rest }: { label: string; value: string; onChange: (v: string) => void; secret?: boolean } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  const id = useId();
   const [show, setShow] = useState(false);
   return (
-    <div className="pw">
-      <input
-        id={id}
-        className="input input--lg"
-        type={show ? "text" : "password"}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        autoComplete="current-password"
-      />
-      <button type="button" className="link-btn" onClick={() => setShow((s) => !s)}>
-        {show ? "Ẩn" : "Hiện"}
-      </button>
+    <div className={`float ${secret ? "float--action" : ""}`}>
+      <input id={id} placeholder=" " value={value} onChange={(e) => onChange(e.target.value)} {...rest} type={secret && !show ? "password" : "text"} />
+      <label htmlFor={id} className="float__label">
+        {label}
+      </label>
+      {secret && (
+        <button type="button" className="link-btn" onClick={() => setShow((s) => !s)}>
+          {show ? "Ẩn" : "Hiện"}
+        </button>
+      )}
     </div>
   );
 }
@@ -63,15 +63,8 @@ export function LoginPage({ next }: { next: string }) {
             Đăng nhập lại để tiếp tục. Thao tác chưa gửi ở màn trước không được giữ.
           </Alert>
         )}
-        <input
-          className="input input--lg"
-          placeholder="Tên đăng nhập"
-          aria-label="Tên đăng nhập"
-          autoComplete="username"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-        />
-        <PasswordInput id="password" placeholder="Mật khẩu" value={password} onChange={setPassword} />
+        <FloatField label="Tên đăng nhập" autoComplete="username" value={username} onChange={setUsername} />
+        <FloatField label="Mật khẩu" secret autoComplete="current-password" value={password} onChange={setPassword} />
         <div className="row" style={{ justifyContent: "flex-end" }}>
           <button type="button" className="link-btn" onClick={() => setForgot((f) => !f)}>
             Quên mật khẩu?
@@ -98,38 +91,100 @@ export function LoginPage({ next }: { next: string }) {
   );
 }
 
-/* Figma 1.7 / 1.8 / 1.9 — invite activation. Backend has no endpoint yet, so submit stays disabled. */
+const ROLE_LABEL: Record<Role, string> = { requester: "Người gửi yêu cầu", approver: "Người duyệt", admin: "Quản trị viên", auditor: "Kiểm toán" };
+const MIN_PASSWORD = 10;
+
+/* Figma 1.7 / 1.8 / 1.9 — POST /auth/invitations/{code}/accept. Role and branches come from the invitation. */
 export function ActivatePage() {
   const [code, setCode] = useState("");
   const [username, setUsername] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [account, setAccount] = useState<AcceptInvitationResponse | null>(null);
   const mismatch = pw2.length > 0 && pw !== pw2;
-  const tooShort = pw.length > 0 && pw.length < 10;
+  const tooShort = pw.length > 0 && pw.length < MIN_PASSWORD;
+  const ready = code.trim() && username.trim() && pw.length >= MIN_PASSWORD && pw === pw2;
+  const unavailable = isNotImplemented(error);
+  const info = error === null ? null : describeError(error);
+  const badCode = info?.status === 410 || info?.status === 404;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setAccount(await api.acceptInvitation(code.trim(), { username: username.trim(), password: pw }));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (account) {
+    return (
+      <AuthLayout>
+        <ResultIcon type="success" />
+        <h1 className="t-display" style={{ marginTop: 24, fontSize: 44 }}>
+          Tài khoản đã sẵn sàng
+        </h1>
+        <p className="auth__lead">Bạn có thể đăng nhập bằng tên và mật khẩu vừa đặt.</p>
+        <div className="account">
+          <div>
+            <span className="c-3">Tên đăng nhập</span>
+            <span className="t-mono">{account.username}</span>
+          </div>
+          <div>
+            <span className="c-3">Vai trò</span>
+            <span className="t-h3">{account.roles.map((r) => ROLE_LABEL[r]).join(", ")}</span>
+          </div>
+          <div>
+            <span className="c-3">Chi nhánh</span>
+            <span className="t-h3">{account.branch_ids.join(" · ")}</span>
+          </div>
+        </div>
+        <button type="button" className="btn btn--lg btn--block" style={{ marginTop: 32 }} onClick={() => navigate("/login")}>
+          Đăng nhập
+        </button>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout>
       <div className="row gap-12 wrap">
         <h1 className="t-display">Chào mừng!</h1>
-        <ApiGapTag />
+        {unavailable && <ApiGapTag />}
       </div>
       <p className="auth__lead">Kích hoạt tài khoản bằng mã mời quản trị viên gửi cho bạn.</p>
-      <form className="auth__fields" onSubmit={(e) => e.preventDefault()}>
-        <Alert type="info" title="Chưa thể kích hoạt trên bản này">
-          Backend chưa có API kích hoạt tài khoản. Liên hệ quản trị viên để được cấp tài khoản.
-        </Alert>
-        <input className="input input--lg" placeholder="Mã mời" aria-label="Mã mời" value={code} onChange={(e) => setCode(e.target.value)} />
-        <input className="input input--lg" placeholder="Tên đăng nhập" aria-label="Tên đăng nhập" value={username} onChange={(e) => setUsername(e.target.value)} />
-        <PasswordInput id="pw-new" placeholder="Mật khẩu mới" value={pw} onChange={setPw} />
-        <input
-          className="input input--lg"
-          type="password"
-          placeholder="Nhập lại mật khẩu"
-          aria-label="Nhập lại mật khẩu"
-          aria-invalid={mismatch}
-          value={pw2}
-          onChange={(e) => setPw2(e.target.value)}
+      <form className="auth__fields" onSubmit={submit} noValidate>
+        {unavailable ? (
+          <Alert type="info" title="Chưa thể kích hoạt trên bản này">
+            Backend chưa mở API kích hoạt tài khoản. Liên hệ quản trị viên để được cấp tài khoản.
+          </Alert>
+        ) : (
+          info && (
+            <Alert type="error" title={badCode ? "Mã mời đã hết hạn hoặc đã được dùng" : info.title}>
+              {badCode ? "Liên hệ quản trị viên để nhận mã mới." : info.detail}
+            </Alert>
+          )
+        )}
+        <FloatField
+          label="Mã mời"
+          autoComplete="off"
+          value={code}
+          aria-invalid={badCode}
+          onChange={(v) => {
+            setCode(v);
+            setError(null);
+          }}
         />
+        <FloatField label="Tên đăng nhập" autoComplete="username" value={username} onChange={setUsername} />
+        <FloatField label="Mật khẩu mới" secret autoComplete="new-password" value={pw} aria-invalid={tooShort} onChange={setPw} />
+        <FloatField label="Nhập lại mật khẩu" secret autoComplete="new-password" value={pw2} aria-invalid={mismatch} onChange={setPw2} />
         <p className="t-small c-3">
           {mismatch
             ? "Hai mật khẩu chưa khớp."
@@ -137,8 +192,8 @@ export function ActivatePage() {
               ? "Mật khẩu tối thiểu 10 ký tự."
               : "Vai trò và chi nhánh do quản trị viên gán, bạn không tự chọn. Mật khẩu tối thiểu 10 ký tự."}
         </p>
-        <button type="submit" className="btn btn--lg btn--block" disabled title="Cần API kích hoạt tài khoản">
-          Kích hoạt tài khoản
+        <button type="submit" className="btn btn--lg btn--block" disabled={!ready || busy} style={{ marginTop: 12 }}>
+          {busy ? "Đang kích hoạt…" : "Kích hoạt tài khoản"}
         </button>
       </form>
       <div className="auth__switch">
