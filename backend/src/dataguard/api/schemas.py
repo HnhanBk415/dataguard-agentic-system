@@ -170,6 +170,20 @@ class RunDetailResponse(RunOutcome):
     """Canonical GET /api/v1/runs/{run_id} response shape."""
 
 
+class RunListItem(StrictModel):
+    run_id: str
+    title: str
+    status: RunStatus
+    created_by: str
+    created_at: datetime
+    change_count: StrictInt | None = None
+
+
+class RunListResponse(StrictModel):
+    items: list[RunListItem]
+    next_cursor: str | None = None
+
+
 class RetryRunResponse(StrictModel):
     run_id: str
     parent_run_id: str

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from dataguard.core.base import VersionStamp, sha256_canonical
 from dataguard.core.execution import RunOutcome, RunStatus, TraceEvent
-from dataguard.core.interfaces import PolicyService, SimulationService
+from dataguard.core.interfaces import ExecutionService, PolicyService, SimulationService
 from dataguard.core.plan import Plan
 from dataguard.core.policy_model import EffectivePolicy, Principal, TaskScope
 from dataguard.core.simulation import SimulationResult
@@ -20,6 +22,7 @@ from dataguard.harness.store import (
     InMemoryRunStore,
     RunRecord,
     RunStore,
+    RunStoreError,
     make_trace_event,
 )
 from dataguard.planner.agent import PlannerAgent
@@ -103,12 +106,14 @@ class ExecutionHarness:
         db_path: Path | str,
         planner: PlannerAgent | None = None,
         run_store: RunStore | None = None,
+        execution_service: ExecutionService | None = None,
     ) -> None:
         self._policy_service = policy_service
         self._simulation_service = simulation_service
         self._db_path = Path(db_path)
         self._planner = planner
         self._run_store: RunStore = run_store or InMemoryRunStore()
+        self._execution_service = execution_service
 
     @property
     def run_store(self) -> RunStore:
@@ -168,7 +173,7 @@ class ExecutionHarness:
         )
 
         initial_outcome = RunOutcome(run_id=run_id, status=RunStatus.PREPARING, trace=list(trace))
-        self._run_store.create(
+        reserved = self._run_store.create(
             RunRecord(
                 run_id=run_id,
                 tenant_id=principal.tenant_id,
@@ -180,79 +185,84 @@ class ExecutionHarness:
                 input_hash=input_hash,
             )
         )
+        if reserved.run_id != run_id:
+            return self.load_run(principal, reserved.run_id)
 
-        conn = _open_readonly_or_memory(self._db_path)
-        try:
-            planner_res: PlannerResult = self._planner.plan_task(
-                query=query,
-                principal=principal,
-                conn=conn,
-                reference_now=reference_now,
-                timezone_name=timezone_name,
-                explicit_branch_ids=explicit_branch_ids,
-                explicit_date_start=explicit_date_start,
-                explicit_date_end_exclusive=explicit_date_end_exclusive,
-                allow_partial_completion=allow_partial_completion,
-                versions=versions,
-            )
-        finally:
-            conn.close()
+        with self._fail_reserved_run(principal, run_id):
+            conn = _open_readonly_or_memory(self._db_path)
+            try:
+                planner_res: PlannerResult = self._planner.plan_task(
+                    query=query,
+                    principal=principal,
+                    conn=conn,
+                    reference_now=reference_now,
+                    timezone_name=timezone_name,
+                    explicit_branch_ids=explicit_branch_ids,
+                    explicit_date_start=explicit_date_start,
+                    explicit_date_end_exclusive=explicit_date_end_exclusive,
+                    allow_partial_completion=allow_partial_completion,
+                    versions=versions,
+                )
+            finally:
+                conn.close()
 
-        _append_trace(
-            trace,
-            run_id=run_id,
-            stage="PLANNER",
-            event_type=f"PLANNER_{planner_res.status.value}",
-            actor_id=principal.user_id,
-            payload={
-                "status": planner_res.status.value,
-                "read_call_count": len(planner_res.read_calls),
-                "validation_attempts": planner_res.validation_attempts,
-                "clarifications": [c.model_dump(mode="json") for c in planner_res.clarifications],
-                "error_code": planner_res.error_code,
-            },
-        )
-
-        if planner_res.status != PlannerStatus.PLAN_READY or planner_res.plan is None:
-            status_map = {
-                PlannerStatus.CLARIFICATION_REQUIRED: RunStatus.NEEDS_REVIEW,
-                PlannerStatus.SCOPE_DENIED: RunStatus.SAFE_STOP,
-                PlannerStatus.READ_DENIED: RunStatus.SAFE_STOP,
-                PlannerStatus.VALIDATION_FAILED: RunStatus.FAILED,
-                PlannerStatus.PROVIDER_ERROR: RunStatus.FAILED,
-            }
-            target_status = status_map.get(planner_res.status, RunStatus.FAILED)
-            outcome = RunOutcome(
+            _append_trace(
+                trace,
                 run_id=run_id,
-                status=target_status,
-                revision=0,
-                plan=None,
-                violations=planner_res.violations,
-                trace=trace,
-                diff=[],
-                package_hash=None,
+                stage="PLANNER",
+                event_type=f"PLANNER_{planner_res.status.value}",
+                actor_id=principal.user_id,
+                payload={
+                    "status": planner_res.status.value,
+                    "read_call_count": len(planner_res.read_calls),
+                    "validation_attempts": planner_res.validation_attempts,
+                    "clarifications": [
+                        c.model_dump(mode="json") for c in planner_res.clarifications
+                    ],
+                    "error_code": planner_res.error_code,
+                },
             )
-            resolved_branches = (
-                list(planner_res.scope.branch_ids) if planner_res.scope is not None else None
-            )
-            self._run_store.transition(
-                run_id,
-                target_status,
-                outcome,
-                branch_ids=resolved_branches,
-            )
-            return outcome
 
-        assert planner_res.scope is not None
-        return self._verify_and_finalize(
-            run_id=run_id,
-            principal=principal,
-            scope=planner_res.scope,
-            plan=planner_res.plan,
-            policy=None,
-            trace=trace,
-            simulated_at=simulated_at,
-        )
+            if planner_res.status != PlannerStatus.PLAN_READY or planner_res.plan is None:
+                status_map = {
+                    PlannerStatus.CLARIFICATION_REQUIRED: RunStatus.NEEDS_REVIEW,
+                    PlannerStatus.SCOPE_DENIED: RunStatus.SAFE_STOP,
+                    PlannerStatus.READ_DENIED: RunStatus.SAFE_STOP,
+                    PlannerStatus.VALIDATION_FAILED: RunStatus.FAILED,
+                    PlannerStatus.PROVIDER_ERROR: RunStatus.FAILED,
+                }
+                target_status = status_map.get(planner_res.status, RunStatus.FAILED)
+                outcome = RunOutcome(
+                    run_id=run_id,
+                    status=target_status,
+                    revision=0,
+                    plan=None,
+                    violations=planner_res.violations,
+                    trace=trace,
+                    diff=[],
+                    package_hash=None,
+                )
+                resolved_branches = (
+                    list(planner_res.scope.branch_ids) if planner_res.scope is not None else None
+                )
+                self._run_store.transition(
+                    run_id,
+                    target_status,
+                    outcome,
+                    branch_ids=resolved_branches,
+                )
+                return outcome
+
+            assert planner_res.scope is not None
+            return self._verify_and_finalize(
+                run_id=run_id,
+                principal=principal,
+                scope=planner_res.scope,
+                plan=planner_res.plan,
+                policy=None,
+                trace=trace,
+                simulated_at=simulated_at,
+            )
 
     def prepare_plan(
         self,
@@ -295,7 +305,7 @@ class ExecutionHarness:
             plan=plan,
             trace=list(trace),
         )
-        self._run_store.create(
+        reserved = self._run_store.create(
             RunRecord(
                 run_id=run_id,
                 tenant_id=principal.tenant_id,
@@ -307,16 +317,47 @@ class ExecutionHarness:
                 input_hash=input_hash,
             )
         )
+        if reserved.run_id != run_id:
+            return self.load_run(principal, reserved.run_id)
 
-        return self._verify_and_finalize(
-            run_id=run_id,
-            principal=principal,
-            scope=scope,
-            plan=plan,
-            policy=policy,
-            trace=trace,
-            simulated_at=simulated_at,
-        )
+        with self._fail_reserved_run(principal, run_id):
+            return self._verify_and_finalize(
+                run_id=run_id,
+                principal=principal,
+                scope=scope,
+                plan=plan,
+                policy=policy,
+                trace=trace,
+                simulated_at=simulated_at,
+            )
+
+    @contextmanager
+    def _fail_reserved_run(self, principal: Principal, run_id: str) -> Iterator[None]:
+        try:
+            yield
+        except Exception:
+            # A request that raises after reservation must not leave a stale PREPARING run.
+            # If packaging committed before the error, the persisted package remains authoritative.
+            try:
+                record = self._run_store.get_scoped(principal, run_id)
+                if record.status == RunStatus.PREPARING:
+                    trace = list(record.outcome.trace)
+                    _append_trace(
+                        trace,
+                        run_id=run_id,
+                        stage="HARNESS",
+                        event_type="PREPARATION_FAILED",
+                        actor_id=principal.user_id,
+                        payload={},
+                    )
+                    failed = record.outcome.model_copy(
+                        update={"status": RunStatus.FAILED, "trace": trace}
+                    )
+                    self._run_store.transition(run_id, RunStatus.FAILED, failed)
+            except (RunStoreError, sqlite3.Error):
+                # Preserve the original preparation error if storage is unavailable.
+                pass
+            raise
 
     def _verify_and_finalize(
         self,
@@ -483,7 +524,25 @@ class ExecutionHarness:
             )
             return outcome
 
-        # 4. Verified non-empty diff -> AWAITING_APPROVAL with canonical pre-approval package_hash
+        if self._execution_service is not None:
+            # Stage the trace before handing ownership of the state transition and hash
+            # to the package writer. It persists both atomically with the approval package.
+            self._run_store.transition(
+                run_id,
+                RunStatus.PREPARING,
+                RunOutcome(
+                    run_id=run_id,
+                    status=RunStatus.PREPARING,
+                    revision=plan.revision,
+                    plan=plan,
+                    trace=trace,
+                ),
+                branch_ids=list(scope.branch_ids),
+            )
+            self._execution_service.create_package(run_id, plan, sim_result, principal, scope)
+            return self.load_run(principal, run_id)
+
+        # Standalone harness consumers can still inspect a pre-approval outcome in memory.
         package_hash = compute_pre_approval_package_hash(
             plan=plan,
             simulation=sim_result,
