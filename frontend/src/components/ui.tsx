@@ -197,11 +197,13 @@ export function Switch({ label, checked, onChange }: { label: ReactNode; checked
 /* Surfaces */
 export function Card({
   title,
+  icon,
   extra,
   plain,
   children,
 }: {
   title?: ReactNode;
+  icon?: IconName;
   extra?: ReactNode;
   plain?: boolean;
   children: ReactNode;
@@ -210,6 +212,7 @@ export function Card({
     <section className={`card ${plain ? "card--plain" : ""}`}>
       {title && (
         <div className="card__head">
+          {icon && <Icon name={icon} />}
           <h3 className="t-h3">{title}</h3>
           {extra && <div className="grow row gap-8" style={{ justifyContent: "flex-end" }}>{extra}</div>}
         </div>
@@ -263,6 +266,20 @@ export function Stat({
       <div className="stat__value">{value}</div>
       {hint && <div className="t-small c-3">{hint}</div>}
     </div>
+  );
+}
+
+/* Figma 5.6 / 7.5 — completed checks, one per line or spread across a row. */
+export function CheckList({ items, inline }: { items: { label: ReactNode; passed?: boolean }[]; inline?: boolean }) {
+  return (
+    <ul className={`checks ${inline ? "checks--inline" : ""}`}>
+      {items.map((it, i) => (
+        <li key={i} className={it.passed === false ? "c-danger" : ""}>
+          <Icon name={it.passed === false ? "x" : "check"} />
+          {it.label}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -458,24 +475,26 @@ export function Modal({
   subtitle,
   onClose,
   footer,
+  width,
   children,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
   onClose: () => void;
   footer: ReactNode;
+  width?: number;
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  useEffect(() => ref.current?.focus(), []);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} tabIndex={-1} ref={ref} style={width ? { maxWidth: width } : undefined}>
         <div className="modal__head">
           <h2 className="t-h2">{title}</h2>
           {subtitle && <p className="c-3">{subtitle}</p>}

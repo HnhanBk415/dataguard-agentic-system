@@ -62,11 +62,15 @@ export function AppShell({
   crumbs,
   active,
   panel,
+  wide,
   children,
 }: {
-  crumbs: [string, string];
+  /** The first crumb links back to its list when a target is given. */
+  crumbs: [string | { label: string; to: string }, string];
   active?: MenuKey;
   panel?: ReactNode;
+  /** Figma 1.4 / 1.5: no right panel. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { user, shellRole, logout } = useSession();
@@ -74,7 +78,7 @@ export function AppShell({
   const menuButton = useRef<HTMLButtonElement>(null);
   const menus = MENUS[shellRole].map(([group, keys]) => [
     group,
-    keys.map((k) => (k === "runs" && shellRole === "approver" ? { ...ITEMS.runs, label: "Runs" } : ITEMS[k])),
+    keys.map((k) => (k === "runs" && shellRole !== "requester" ? { ...ITEMS.runs, label: "Runs" } : ITEMS[k])),
   ]) as [string, MenuItem[]][];
   const branches = user?.branch_ids.length ? `Chi nhánh ${user.branch_ids.join(" · ")}` : "Không có chi nhánh";
 
@@ -120,7 +124,13 @@ export function AppShell({
 
       <div className="main">
         <header className="topbar">
-          <span className="c-3">{crumbs[0]}</span>
+          {typeof crumbs[0] === "string" ? (
+            <span className="c-3">{crumbs[0]}</span>
+          ) : (
+            <Link to={crumbs[0].to} className="crumb c-3">
+              {crumbs[0].label}
+            </Link>
+          )}
           <span className="crumb-sep">/</span>
           <span>{crumbs[1]}</span>
           <span className="grow" />
@@ -133,10 +143,12 @@ export function AppShell({
         <main className="content">{children}</main>
       </div>
 
-      <aside className="rpanel" aria-label="Hoạt động">
-        <img className="decor" src={decorPanel} width={280} height={260} alt="" />
-        {panel}
-      </aside>
+      {!wide && (
+        <aside className="rpanel" aria-label="Hoạt động">
+          <img className="decor" src={decorPanel} width={280} height={260} alt="" />
+          {panel}
+        </aside>
+      )}
     </div>
   );
 }
