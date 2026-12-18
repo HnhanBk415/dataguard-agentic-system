@@ -734,11 +734,10 @@ class CommitController:
             outcome.receipt = receipt
             outcome.diff = list(exec_result.diff)
             conn.execute(
-                "UPDATE workflow_runs SET status = ?, idempotency_key = ?, "
+                "UPDATE workflow_runs SET status = ?, "
                 "outcome_json = ?, updated_at = ? WHERE run_id = ?",
                 (
                     target_status.value,
-                    clean_key,
                     outcome.model_dump_json(),
                     now.isoformat(),
                     run_id,

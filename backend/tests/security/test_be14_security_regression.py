@@ -54,6 +54,7 @@ from dataguard.execution import (
     compute_read_dependency_fingerprint,
 )
 from dataguard.harness.prepare import ExecutionHarness
+from dataguard.harness.sqlite_store import SqliteRunStore
 from dataguard.identity import SessionManager
 from dataguard.policy import (
     DefaultPolicyService,
@@ -1297,10 +1298,16 @@ def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Pa
     else:
         sim_service = real_sim_cls()
 
+    exec_svc = DefaultExecutionService(
+        db_file, simulation_service=sim_service, settings=settings, clock=utc_now
+    )
+    store = SqliteRunStore(db_file)
     harness = ExecutionHarness(
         policy_service=policy_service,
         simulation_service=sim_service,
         db_path=db_file,
+        run_store=store,
+        execution_service=exec_svc,
     )
     requester = _principal_ab()
     scope = _scope(["A"])
@@ -1360,47 +1367,7 @@ def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Pa
     assert prep_outcome.status == RunStatus.AWAITING_APPROVAL
     assert not prep_outcome.violations
 
-    # Run BE3-protocol simulation snapshot and package with BE02
-    policy = policy_service.compile_effective_policy(requester, scope)
-    sim_res = sim_service.run(
-        plan, policy, requester, scope, db_path=str(db_file), simulated_at=BASE_TIME
-    )
-    conn = get_connection(db_file)
-    try:
-        # Seed PREPARE workflow_runs row carrying BE04 trace before BE02 create_package
-        conn.execute(
-            """
-            INSERT INTO workflow_runs (
-                run_id, parent_run_id, tenant_id, branch_ids_json, requester_id,
-                status, revision, plan_json, scope_json, policy_json,
-                simulation_json, outcome_json, package_hash, created_at, updated_at
-            ) VALUES (?, NULL, ?, ?, ?, 'PREPARING', 0, ?, ?, ?, ?, ?, NULL, ?, ?)
-            """,
-            (
-                prep_outcome.run_id,
-                scope.tenant_id,
-                json.dumps(sorted(scope.branch_ids)),
-                requester.user_id,
-                plan.canonical_json(),
-                scope.canonical_json(),
-                policy.canonical_json(),
-                sim_res.canonical_json(),
-                prep_outcome.model_copy(
-                    update={"status": RunStatus.PREPARING, "package_hash": None}
-                ).canonical_json(),
-                BASE_TIME.isoformat(),
-                BASE_TIME.isoformat(),
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    exec_svc = DefaultExecutionService(
-        db_file, simulation_service=sim_service, settings=settings, clock=utc_now
-    )
-    pkg = exec_svc.create_package(prep_outcome.run_id, plan, sim_res, requester, scope)
-
+    assert prep_outcome.package_hash is not None
     # Stage 2 (HTTP BE02 Decision -> Commit -> Audit)
     app = create_app(settings)
     app.state.simulation_service = sim_service
@@ -1410,7 +1377,11 @@ def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Pa
 
     r_dec = client.post(
         f"/api/v1/runs/{prep_outcome.run_id}/decision",
-        json={"package_hash": pkg.package_hash, "approved": True, "reason": "Verified 800k VND"},
+        json={
+            "package_hash": prep_outcome.package_hash,
+            "approved": True,
+            "reason": "Verified 800k VND",
+        },
         headers={"Authorization": f"Bearer {tok_mgr}"},
     )
     assert r_dec.status_code == 200
@@ -1418,11 +1389,14 @@ def test_group_12_cross_engine_be04_prepare_to_be02_commit_800k_vnd(tmp_path: Pa
 
     r_com = client.post(
         f"/api/v1/runs/{prep_outcome.run_id}/commit",
-        json={"package_hash": pkg.package_hash},
+        json={"package_hash": prep_outcome.package_hash},
         headers={"Authorization": f"Bearer {tok_req}", "Idempotency-Key": "e2e-800k-commit"},
     )
     assert r_com.status_code == 200
     assert r_com.json()["status"] == "COMMITTED"
+    replay = harness.prepare_plan(requester, scope, plan, idempotency_key="be04-prep-800k")
+    assert replay.run_id == prep_outcome.run_id
+    assert replay.status == RunStatus.COMMITTED
 
     conn = get_connection(db_file, read_only=True)
     try:

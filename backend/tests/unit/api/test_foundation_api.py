@@ -13,6 +13,7 @@ from dataguard.core.execution import RunOutcome, RunStatus, TraceEvent
 from dataguard.core.settings import load_settings
 from dataguard.db.connection import get_connection
 from dataguard.db.seed import DEMO_TENANT_ID, seed_demo_database
+from dataguard.planner.graph import PlannerResult, PlannerStatus
 
 
 def test_health_endpoint_ready_with_seeded_db_and_no_secrets(tmp_path: Path) -> None:
@@ -61,20 +62,6 @@ def test_unimplemented_routes_return_canonical_501_never_fake_200(tmp_path: Path
     client = TestClient(create_app(settings))
 
     cases = [
-        (
-            "POST",
-            "/api/v1/runs",
-            {
-                "json": {
-                    "query": "Đối soát chi nhánh A hôm qua",
-                    "import_ids": ["IMP-POS-001"],
-                    "branch_ids": ["A"],
-                    "date_start": "2026-12-09T00:00:00+07:00",
-                    "date_end_exclusive": "2026-12-10T00:00:00+07:00",
-                },
-                "headers": {"Idempotency-Key": "idem-run-1"},
-            },
-        ),
         ("GET", "/api/v1/runs/RUN-1/cases", {}),
         ("GET", "/api/v1/runs/RUN-1/evidence/EV-1", {}),
         (
@@ -109,6 +96,68 @@ def test_validation_error_uses_canonical_error_envelope(tmp_path: Path) -> None:
     err = res.json()
     assert err["code"] == "VALIDATION_ERROR"
     assert err["request_id"]
+
+
+def test_create_run_persists_replays_and_requires_requester(tmp_path: Path) -> None:
+    db_path = tmp_path / "created-run.sqlite"
+    settings = load_settings(db_path=db_path)
+    seed_demo_database(db_path, settings.resolved_datasets_dir)
+
+    class ClarificationPlanner:
+        calls = 0
+        fail = False
+
+        def plan_task(self, **_kwargs: object) -> PlannerResult:
+            self.calls += 1
+            if self.fail:
+                raise RuntimeError("Fixture failure after reservation")
+            return PlannerResult(status=PlannerStatus.CLARIFICATION_REQUIRED)
+
+    planner = ClarificationPlanner()
+    app = create_app(settings)
+    app.state.planner_agent = planner
+    path = "/api/v1/runs"
+    payload = {
+        "query": "Doi soat",
+        "branch_ids": ["A"],
+        "date_start": "2026-12-09T00:00:00+07:00",
+        "date_end_exclusive": "2026-12-10T00:00:00+07:00",
+    }
+    with TestClient(app) as client:
+        assert client.post(path, json=payload).status_code == 401
+        for username, status in [("manager_a", 403), ("accountant_a", 200)]:
+            session = client.post(
+                "/api/v1/session", json={"username": username, "password": "dataguard-demo-2026"}
+            )
+            headers = {
+                "Authorization": f"Bearer {session.json()['access_token']}",
+                "Idempotency-Key": "create-key",
+            }
+            response = client.post(path, json=payload, headers=headers)
+            assert response.status_code == status
+        result = response.json()
+        assert result["status"] == "NEEDS_REVIEW"
+        run = client.get(f"{path}/{result['run_id']}", headers=headers)
+        assert run.status_code == 200
+        assert run.json()["trace"][-1]["event_type"] == "PLANNER_CLARIFICATION_REQUIRED"
+
+    restarted = create_app(settings)
+    restarted.state.planner_agent = planner
+    with TestClient(restarted) as client:
+        assert client.post(path, json=payload, headers=headers).json() == result
+        changed = client.post(path, json={**payload, "query": "Khac"}, headers=headers)
+        assert changed.status_code == 409
+        selection = client.post(path, json={**payload, "import_ids": ["IMPORT-1"]}, headers=headers)
+        assert selection.status_code == 422
+    assert planner.calls == 1
+    planner.fail = True
+    failed_headers = {**headers, "Idempotency-Key": "creation-failed"}
+    with TestClient(restarted, raise_server_exceptions=False) as client:
+        assert client.post(path, json=payload, headers=failed_headers).status_code == 500
+        replay = client.post(path, json=payload, headers=failed_headers)
+        assert replay.status_code == 200
+        assert replay.json()["status"] == "FAILED"
+    assert planner.calls == 2
 
 
 def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None:
