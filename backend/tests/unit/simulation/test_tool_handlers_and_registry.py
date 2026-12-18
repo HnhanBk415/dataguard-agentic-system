@@ -207,14 +207,10 @@ def test_link_source_record_and_create_review_case(
             evidence_ids=["EV-P101-A104"],
         )
         rev_res = registry.execute_action(conn, review_action, demo_context)
-        case_row = conn.execute(
-            "SELECT * FROM review_cases WHERE case_id = ?",
-            (rev_res.metadata["case_id"],),
-        ).fetchone()
-        assert case_row is not None
-        assert case_row["branch_id"] == "A"
-        assert case_row["status"] == "Open"
-        assert case_row["reason_code"] == "AMBIGUOUS_MATCH"
+        assert rev_res.affected_pks == {}
+        assert rev_res.metadata["waiting_human"] is True
+        assert rev_res.metadata["branch_id"] == "A"
+        assert rev_res.metadata["reason_code"] == "AMBIGUOUS_MATCH"
         # Creating a review case never mutates order status to Paid
         order_status = conn.execute(
             "SELECT payment_status FROM orders WHERE order_id = 'A104'"

@@ -241,6 +241,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -809,6 +810,13 @@
             ],
             "title": "Order Id"
           },
+          "order_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Order Ids",
+            "type": "array"
+          },
           "payment_id": {
             "anyOf": [
               {
@@ -939,6 +947,28 @@
             "title": "Evidence Version",
             "type": "integer"
           },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "import_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Id"
+          },
           "order_id": {
             "anyOf": [
               {
@@ -961,6 +991,11 @@
             ],
             "title": "Payment Id"
           },
+          "purpose": {
+            "default": "reconciliation",
+            "title": "Purpose",
+            "type": "string"
+          },
           "relation": {
             "$ref": "#/components/schemas/EvidenceRelation"
           },
@@ -976,6 +1011,13 @@
             "minLength": 1,
             "title": "Tenant Id",
             "type": "string"
+          },
+          "used_in_steps": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Used In Steps",
+            "type": "array"
           }
         },
         "required": [
@@ -1523,6 +1565,72 @@
         "title": "PlanEdit",
         "type": "object"
       },
+      "RepairCandidateSummary": {
+        "additionalProperties": false,
+        "description": "Candidate evaluated by EPCR solver with selection/rejection rationale (Figma 7.5).",
+        "properties": {
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/PlanEdit"
+            },
+            "title": "Edits",
+            "type": "array"
+          },
+          "feasible": {
+            "default": false,
+            "title": "Feasible",
+            "type": "boolean"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "op": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditOp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orders_fully_paid": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Orders Fully Paid",
+            "type": "integer"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "total_target_orders": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Target Orders",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "RepairCandidateSummary",
+        "type": "object"
+      },
       "RepairResult": {
         "additionalProperties": false,
         "description": "Structured EPCR solver outcome and applied edits for one recovery attempt.",
@@ -1532,6 +1640,24 @@
             "minimum": 0.0,
             "title": "Attempts",
             "type": "integer"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/RepairCandidateSummary"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "chosen_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen Index"
           },
           "edits": {
             "items": {
@@ -1545,6 +1671,16 @@
             "minimum": 0.0,
             "title": "Elapsed Ms",
             "type": "integer"
+          },
+          "hard_goals_preserved": {
+            "default": true,
+            "title": "Hard Goals Preserved",
+            "type": "boolean"
+          },
+          "invariants_preserved": {
+            "default": true,
+            "title": "Invariants Preserved",
+            "type": "boolean"
           },
           "original_revision": {
             "minimum": 0.0,
@@ -1584,6 +1720,11 @@
               }
             ],
             "title": "Repaired Revision"
+          },
+          "solver_name": {
+            "default": "z3.Optimize",
+            "title": "Solver Name",
+            "type": "string"
           },
           "status": {
             "$ref": "#/components/schemas/SolverStatus"
@@ -2132,6 +2273,13 @@
             "title": "Run Id",
             "type": "string"
           },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/RunStageInfo"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
           },
@@ -2278,6 +2426,57 @@
           "items"
         ],
         "title": "RunListResponse",
+        "type": "object"
+      },
+      "RunStageInfo": {
+        "additionalProperties": false,
+        "description": "Run lifecycle stage milestone displayed on the 4-step/6-step header (Figma 4.4).",
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "status"
+        ],
+        "title": "RunStageInfo",
         "type": "object"
       },
       "RunStatus": {

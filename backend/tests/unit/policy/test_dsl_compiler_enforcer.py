@@ -98,7 +98,7 @@ def test_load_real_enterprise_policy_and_business_rules_configs() -> None:
     assert policy_doc.policy_id == "enterprise-baseline-v1"
     assert policy_doc.tenant_id == "coffee-001"
     assert policy_doc.default_effect == Effect.DENY
-    assert len(policy_doc.rules) == 11
+    assert len(policy_doc.rules) == 13
     assert set(policy_doc.protected_tables) >= {"raw_sources", "source_records", "payments"}
 
     rules_reg = load_business_rules_registry(settings)

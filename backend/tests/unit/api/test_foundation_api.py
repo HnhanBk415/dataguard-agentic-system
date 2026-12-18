@@ -229,8 +229,10 @@ def test_run_outcome_and_trace_require_full_branch_scope(tmp_path: Path) -> None
         requester = session("accountant_a")
         detail = client.get(path, headers=requester)
         assert detail.status_code == 200
+        assert len(detail.json()["stages"]) == 4
         assert detail.json() == {
             **outcome.model_dump(mode="json"),
+            "stages": detail.json()["stages"],
             "created_by": "acc_branch_ab",
             "created_at": detail.json()["created_at"],
             "branch_ids": ["A", "B"],

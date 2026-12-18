@@ -11,7 +11,7 @@ from pydantic import Field, StrictInt
 from .base import StrictModel, VersionStamp, utc_now
 from .plan import Plan, PlanEdit
 from .simulation import RowChange
-from .violation import Violation
+from .violation import EditOp, Violation
 
 
 class RunStatus(StrEnum):
@@ -134,6 +134,19 @@ class SolverStatus(StrEnum):
     SKIPPED = "SKIPPED"
 
 
+class RepairCandidateSummary(StrictModel):
+    """Candidate evaluated by EPCR solver with selection/rejection rationale (Figma 7.5)."""
+
+    label: str = Field(min_length=1)
+    op: EditOp | None = None
+    edits: list[PlanEdit] = Field(default_factory=list)
+    orders_fully_paid: StrictInt = Field(default=0, ge=0)
+    total_target_orders: StrictInt = Field(default=0, ge=0)
+    feasible: bool = False
+    selected: bool = False
+    rejection_reason: str | None = None
+
+
 class RepairResult(StrictModel):
     """Structured EPCR solver outcome and applied edits for one recovery attempt."""
 
@@ -146,6 +159,21 @@ class RepairResult(StrictModel):
     elapsed_ms: StrictInt = Field(default=0, ge=0)
     reason: str = Field(min_length=1)
     repaired_plan: Plan | None = None
+    candidates: list[RepairCandidateSummary] = Field(default_factory=list)
+    chosen_index: StrictInt | None = None
+    solver_name: str = "z3.Optimize"
+    hard_goals_preserved: bool = True
+    invariants_preserved: bool = True
+
+
+class RunStageInfo(StrictModel):
+    """Run lifecycle stage milestone displayed on the 4-step/6-step header (Figma 4.4)."""
+
+    name: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    actor: str | None = None
+    at: datetime | None = None
 
 
 class TraceEvent(StrictModel):
@@ -170,6 +198,7 @@ class DiscrepancyCaseSummary(StrictModel):
     branch_id: str = Field(min_length=1)
     discrepancy_type: str = Field(min_length=1)
     order_id: str | None = None
+    order_ids: list[str] = Field(default_factory=list)
     payment_id: str | None = None
     amount_vnd: StrictInt = Field(ge=0)
     evidence_ids: list[str] = Field(default_factory=list)
@@ -192,3 +221,5 @@ class RunOutcome(StrictModel):
     package_hash: str | None = None
     receipt: CommitReceipt | None = None
     unresolved_goals: list[str] = Field(default_factory=list)
+    stages: list[RunStageInfo] = Field(default_factory=list)
+    clarifications: list[dict[str, Any]] = Field(default_factory=list)

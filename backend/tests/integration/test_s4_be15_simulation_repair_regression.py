@@ -421,17 +421,13 @@ def test_be15_remove_defer_and_split_operators_coupled_vs_independent_components
         assert len(loc["independent_safe_component_ids"]) == 1
 
         # Localizing from the payment-only root violation traces transitive descendant s4_descendant
-        root_viols = [
-            v for v in res0.violations if v.code == ViolationCode.PAYMENT_NOT_CONFIRMED
-        ]
+        root_viols = [v for v in res0.violations if v.code == ViolationCode.PAYMENT_NOT_CONFIRMED]
         root_loc = localize_impacted_actions(analysis, root_viols)
         assert root_loc["faulty_action_ids"] == ["a4_reversed"]
         assert root_loc["transitive_descendant_ids"] == ["s4_descendant"]
 
         safe_actions = [
-            a
-            for a in full_plan.actions
-            if a.action_id not in {"a4_reversed", "s4_descendant"}
+            a for a in full_plan.actions if a.action_id not in {"a4_reversed", "s4_descendant"}
         ]
         safe_actions.append(
             Action(
@@ -454,8 +450,8 @@ def test_be15_remove_defer_and_split_operators_coupled_vs_independent_components
             split_deferred_plan, policy_a, principal_a, simulated_at=FIXED_TIME
         )
         assert res1.verified is True
-        # 3 allocations + 3 Paid status updates + 1 review_cases insert = 7 row changes
-        assert len(res1.diff) == 7
+        # 3 allocations + 3 Paid status updates = 6 row changes (review is WAITING_HUMAN)
+        assert len(res1.diff) == 6
 
     # 2. Same split/deferred plan MUST FAIL when allow_partial_completion=False (hard goal!)
     scope_strict = _make_scope("TASK-SPLIT", ["A101", "A102", "A103", "A104"], allow_partial=False)

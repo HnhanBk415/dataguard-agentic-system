@@ -8,6 +8,7 @@ from pydantic import Field
 
 from .base import StrictModel
 from .plan import ActionKind, ReadToolName, WriteToolName
+from .violation import EditOp
 
 
 class InvariantTiming(StrEnum):
@@ -35,6 +36,21 @@ class ResourceFootprint(StrictModel):
     induced_tables: list[str] = Field(default_factory=list)
 
 
+class ToolDisplayMeta(StrictModel):
+    """Backend-owned display templates for plan/diff UI rendering (no FE hardcoding)."""
+
+    step_title: str = Field(min_length=1)
+    change_template: str = ""
+
+
+class ToolRepairMeta(StrictModel):
+    """Backend-owned repair metadata guiding EPCR candidate generation."""
+
+    adjustable_args: list[str] = Field(default_factory=list)
+    replaceable_with: list[str] = Field(default_factory=list)
+    allowed_ops: list[EditOp] = Field(default_factory=list)
+
+
 class ToolContract(StrictModel):
     """Metadata specification of a registered read or write tool."""
 
@@ -49,6 +65,8 @@ class ToolContract(StrictModel):
     requires_evidence: bool = False
     idempotent: bool = True
     description: str = ""
+    display: ToolDisplayMeta | None = None
+    repair: ToolRepairMeta | None = None
 
 
 # Frozen tool catalogue specification (BE3 owns executable write handlers in tools/).
@@ -149,6 +167,21 @@ TOOL_CATALOGUE: dict[str, ToolContract] = {
         },
         requires_evidence=True,
         description="Allocate verified confirmed payment amount (integer VND) to an order.",
+        display=ToolDisplayMeta(
+            step_title="Phân bổ thanh toán",
+            change_template="Thêm phân bổ {amount_vnd} ₫",
+        ),
+        repair=ToolRepairMeta(
+            adjustable_args=["amount_vnd", "payment_id"],
+            replaceable_with=[WriteToolName.CREATE_REVIEW_CASE.value],
+            allowed_ops=[
+                EditOp.ADJUST,
+                EditOp.REPLACE,
+                EditOp.REMOVE,
+                EditOp.DEFER,
+                EditOp.SPLIT,
+            ],
+        ),
     ),
     WriteToolName.UPDATE_PAYMENT_STATUS.value: ToolContract(
         tool=WriteToolName.UPDATE_PAYMENT_STATUS.value,
@@ -178,6 +211,15 @@ TOOL_CATALOGUE: dict[str, ToolContract] = {
         allowed_fields={"orders": ["payment_status", "row_version", "updated_at"]},
         requires_evidence=True,
         description="Update reconciliation payment_status projection on an order.",
+        display=ToolDisplayMeta(
+            step_title="Cập nhật trạng thái đơn",
+            change_template="Chờ → {status}",
+        ),
+        repair=ToolRepairMeta(
+            adjustable_args=["status"],
+            replaceable_with=[WriteToolName.CREATE_REVIEW_CASE.value],
+            allowed_ops=[EditOp.REPLACE, EditOp.REMOVE, EditOp.DEFER, EditOp.SPLIT],
+        ),
     ),
     WriteToolName.LINK_SOURCE_RECORD.value: ToolContract(
         tool=WriteToolName.LINK_SOURCE_RECORD.value,
@@ -224,20 +266,95 @@ TOOL_CATALOGUE: dict[str, ToolContract] = {
                 description="Creating a review case never implies Paid status.",
             ),
         ],
-        allowed_tables=["review_cases"],
+        allowed_tables=[],
+        allowed_fields={},
+        requires_evidence=False,
+        description="Escalate ambiguous or unresolved discrepancy for manual human review.",
+        display=ToolDisplayMeta(
+            step_title="Chuyển người kiểm tra",
+            change_template="Không đổi dữ liệu",
+        ),
+        repair=ToolRepairMeta(
+            allowed_ops=[EditOp.REMOVE],
+        ),
+    ),
+    WriteToolName.MARK_DUPLICATE.value: ToolContract(
+        tool=WriteToolName.MARK_DUPLICATE.value,
+        kind=ActionKind.WRITE,
+        owner="BE3",
+        args_model_name="MarkDuplicateArgs",
+        preconditions=[
+            ConditionRef(
+                condition_id="payment_exists_confirmed",
+                timing=InvariantTiming.ALWAYS,
+                description="Suspected duplicate payment exists within authorized branch scope.",
+            ),
+            ConditionRef(
+                condition_id="duplicate_target_exists_in_scope",
+                timing=InvariantTiming.ALWAYS,
+                description="Canonical original payment exists in authorized branch scope.",
+            ),
+        ],
+        postconditions=[
+            ConditionRef(
+                condition_id="raw_sources_unchanged",
+                timing=InvariantTiming.ALWAYS,
+                description="Original payment and raw sources remain strictly immutable.",
+            ),
+        ],
+        allowed_tables=["payment_duplicate_flags"],
         allowed_fields={
-            "review_cases": [
-                "branch_id",
-                "order_id",
+            "payment_duplicate_flags": [
+                "flag_id",
                 "payment_id",
-                "discrepancy_type",
-                "reason_code",
-                "evidence_ids_json",
+                "duplicate_of_payment_id",
+                "evidence_id",
                 "status",
                 "idempotency_key",
             ]
         },
         requires_evidence=True,
-        description="Create scoped manual review case for ambiguous or unresolved discrepancy.",
+        description=(
+            "Flag a suspected duplicate payment without mutating the canonical payments row."
+        ),
+        display=ToolDisplayMeta(
+            step_title="Đánh dấu giao dịch trùng",
+            change_template="Hợp lệ → Nghi trùng",
+        ),
+        repair=ToolRepairMeta(allowed_ops=[EditOp.REMOVE]),
+    ),
+    WriteToolName.FIX_BRANCH.value: ToolContract(
+        tool=WriteToolName.FIX_BRANCH.value,
+        kind=ActionKind.WRITE,
+        owner="BE3",
+        args_model_name="FixBranchArgs",
+        preconditions=[
+            ConditionRef(
+                condition_id="order_branch_empty_for_fix",
+                timing=InvariantTiming.ALWAYS,
+                description="Order exists in tenant and currently has an empty/unassigned branch.",
+            ),
+            ConditionRef(
+                condition_id="settlement_evidence_confirms_branch",
+                timing=InvariantTiming.ALWAYS,
+                description="Verified settlement evidence confirms the target branch_id.",
+            ),
+        ],
+        postconditions=[
+            ConditionRef(
+                condition_id="raw_sources_unchanged",
+                timing=InvariantTiming.ALWAYS,
+                description="Raw source records remain strictly immutable.",
+            ),
+        ],
+        allowed_tables=["orders"],
+        allowed_fields={"orders": ["branch_id", "row_version", "updated_at"]},
+        requires_evidence=True,
+        description="Populate missing order branch_id from verified settlement evidence.",
+        display=ToolDisplayMeta(
+            step_title="Sửa mã chi nhánh",
+            change_template="Để trống → Chi nhánh {branch_id}",
+        ),
+        repair=ToolRepairMeta(allowed_ops=[EditOp.REMOVE, EditOp.DEFER]),
     ),
 }

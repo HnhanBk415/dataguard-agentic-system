@@ -175,9 +175,26 @@ def _query_order_outstandings(
     conn: sqlite3.Connection,
     tenant_id: str,
     branch_ids: list[str],
+    *,
+    fixed_branch_by_order: dict[str, str] | None = None,
 ) -> dict[str, OrderOutstandingState]:
     branches = sorted(set(branch_ids))
+    allowed_set = set(branches)
+    fixed_in_scope = {
+        oid: target_br
+        for oid, target_br in (fixed_branch_by_order or {}).items()
+        if target_br in allowed_set
+    }
     placeholders = ",".join("?" for _ in branches)
+    extra_clause = ""
+    params: list[Any] = [tenant_id, *branches]
+    if fixed_in_scope:
+        fixed_ids = sorted(fixed_in_scope.keys())
+        fixed_ph = ",".join("?" for _ in fixed_ids)
+        extra_clause = (
+            f" OR (o.order_id IN ({fixed_ph}) AND o.branch_id IN ('', 'UNASSIGNED'))"
+        )
+        params.extend(fixed_ids)
     rows = conn.execute(
         f"""
         SELECT o.order_id, o.branch_id, o.payment_status, o.amount_vnd, o.currency,
@@ -190,11 +207,11 @@ def _query_order_outstandings(
         FROM orders o
         LEFT JOIN payment_allocations a
             ON a.order_id = o.order_id AND a.tenant_id = o.tenant_id
-        WHERE o.tenant_id = ? AND o.branch_id IN ({placeholders})
+        WHERE o.tenant_id = ? AND (o.branch_id IN ({placeholders}){extra_clause})
         GROUP BY o.order_id
         ORDER BY o.order_id ASC
         """,
-        [tenant_id, *branches],
+        params,
     ).fetchall()
 
     outstandings: dict[str, OrderOutstandingState] = {}
@@ -202,9 +219,10 @@ def _query_order_outstandings(
         oid = str(row["order_id"])
         payable = int(row["amount_vnd"])
         existing = int(row["existing_allocated"])
+        eff_branch = fixed_in_scope.get(oid, str(row["branch_id"]))
         outstandings[oid] = OrderOutstandingState(
             order_id=oid,
-            branch_id=str(row["branch_id"]),
+            branch_id=eff_branch,
             payment_status=str(row["payment_status"]),
             payable_vnd=payable,
             existing_allocated_vnd=existing,
@@ -449,8 +467,18 @@ def analyze_plan_resources(
     footprints = compute_plan_footprints(plan, active_registry)
     inferred = infer_mandatory_dependencies(plan)
     edges, components = _build_resource_edges_and_components(plan, footprints, inferred)
+    fixed_branch_by_order = {
+        str(a.args["order_id"]): str(a.args["branch_id"])
+        for a in plan.actions
+        if a.tool == "fix_branch"
+    }
     payment_balances = _query_payment_balances(conn, scope.tenant_id, scope.branch_ids)
-    order_outstandings = _query_order_outstandings(conn, scope.tenant_id, scope.branch_ids)
+    order_outstandings = _query_order_outstandings(
+        conn,
+        scope.tenant_id,
+        scope.branch_ids,
+        fixed_branch_by_order=fixed_branch_by_order,
+    )
     eligible_links = _query_eligible_links(
         conn, scope.tenant_id, scope.branch_ids, payment_balances, order_outstandings
     )

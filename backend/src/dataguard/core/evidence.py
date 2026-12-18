@@ -92,6 +92,10 @@ class Evidence(StrictModel):
     capability: Capability
     evidence_version: StrictInt = Field(default=1, ge=1)
     created_at: datetime = Field(default_factory=utc_now)
+    import_id: str | None = None
+    filename: str | None = None
+    purpose: str = "reconciliation"
+    used_in_steps: list[StrictInt] = Field(default_factory=list)
 
 
 class EligibleLink(StrictModel):

@@ -450,6 +450,11 @@ def check_at_end_invariants(
 
     # Required TaskGoal verification (immutable backend-owned goals)
     plan_goal_refs = set(plan.goal_refs)
+    plan_review_order_ids = {
+        str(a.args["order_id"])
+        for a in plan.actions
+        if a.tool == "create_review_case" and a.args.get("order_id")
+    }
     for goal in scope.goals:
         if not goal.required:
             continue
@@ -502,7 +507,9 @@ def check_at_end_invariants(
                 and int(row["active_allocated"]) == int(row["amount_vnd"])
                 and int(row["open_reviews"]) == 0
             )
-            is_deferred_review = allow_partial and int(row["open_reviews"]) > 0
+            is_deferred_review = allow_partial and (
+                int(row["open_reviews"]) > 0 or entity_id in plan_review_order_ids
+            )
             if is_paid_clean or is_deferred_review:
                 satisfied_count += 1
             else:

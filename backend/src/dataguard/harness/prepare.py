@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from dataguard.core.base import VersionStamp, sha256_canonical
-from dataguard.core.execution import DiscrepancyCaseSummary, RunOutcome, RunStatus, TraceEvent
+from dataguard.core.execution import (
+    DiscrepancyCaseSummary,
+    RunOutcome,
+    RunStageInfo,
+    RunStatus,
+    TraceEvent,
+)
 from dataguard.core.interfaces import ExecutionService, PolicyService, SimulationService
 from dataguard.core.plan import Plan
 from dataguard.core.policy_model import EffectivePolicy, Principal, TaskScope
@@ -673,10 +679,25 @@ class ExecutionHarness:
             status=RunStatus.AWAITING_APPROVAL,
             revision=plan.revision,
             plan=plan,
+            cases=cases or [],
             violations=[],
             trace=trace,
             diff=sim_result.diff,
+            repairs=repairs,
             package_hash=package_hash,
+            unresolved_goals=unresolved,
+            stages=[
+                RunStageInfo(
+                    name="prepare",
+                    label="Chuẩn bị",
+                    status="DONE",
+                    actor=principal.user_id,
+                    at=trace[0].timestamp if trace else simulated_at,
+                ),
+                RunStageInfo(name="awaiting_approval", label="Chờ duyệt", status="ACTIVE"),
+                RunStageInfo(name="approved", label="Đã duyệt", status="PENDING"),
+                RunStageInfo(name="committed", label="Đã ghi sổ", status="PENDING"),
+            ],
         )
         self._run_store.transition(
             run_id,

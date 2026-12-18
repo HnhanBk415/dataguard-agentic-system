@@ -31,12 +31,14 @@ class ReadToolName(StrEnum):
 
 
 class WriteToolName(StrEnum):
-    """Four mandatory typed write proposal tools (private handlers only)."""
+    """Typed write proposal tools (private handlers only)."""
 
     ALLOCATE_PAYMENT = "allocate_payment"
     UPDATE_PAYMENT_STATUS = "update_payment_status"
     LINK_SOURCE_RECORD = "link_source_record"
     CREATE_REVIEW_CASE = "create_review_case"
+    MARK_DUPLICATE = "mark_duplicate"
+    FIX_BRANCH = "fix_branch"
 
 
 class OrderPaymentStatus(StrEnum):
@@ -75,12 +77,47 @@ class CreateReviewCaseArgs(StrictModel):
         return self
 
 
+class MarkDuplicateArgs(StrictModel):
+    payment_id: str = Field(min_length=1)
+    duplicate_of: str = Field(min_length=1)
+
+
+class FixBranchArgs(StrictModel):
+    order_id: str = Field(min_length=1)
+    branch_id: str = Field(min_length=1)
+
+
 WRITE_ARGS_MODELS: dict[WriteToolName, type[StrictModel]] = {
     WriteToolName.ALLOCATE_PAYMENT: AllocatePaymentArgs,
     WriteToolName.UPDATE_PAYMENT_STATUS: UpdatePaymentStatusArgs,
     WriteToolName.LINK_SOURCE_RECORD: LinkSourceRecordArgs,
     WriteToolName.CREATE_REVIEW_CASE: CreateReviewCaseArgs,
+    WriteToolName.MARK_DUPLICATE: MarkDuplicateArgs,
+    WriteToolName.FIX_BRANCH: FixBranchArgs,
 }
+
+
+class PlanStepLine(StrictModel):
+    """Sub-line inside a grouped PlanStep (e.g. each allocation under P100)."""
+
+    action_id: str = Field(min_length=1)
+    target: str = ""
+    amount_vnd: StrictInt | None = None
+    evidence_id: str | None = None
+
+
+class PlanStep(StrictModel):
+    """Human-readable step projected from Plan DAG and atomic groups (Figma 7.2/7.4)."""
+
+    number: StrictInt = Field(ge=1)
+    title: str = Field(min_length=1)
+    tool: str = Field(min_length=1)
+    target: str = ""
+    change: str = ""
+    basis: str = ""
+    depends_on: list[StrictInt] = Field(default_factory=list)
+    action_ids: list[str] = Field(default_factory=list)
+    lines: list[PlanStepLine] = Field(default_factory=list)
 
 
 class Action(StrictModel):
@@ -148,9 +185,7 @@ class Plan(StrictModel):
         for action in self.actions:
             missing = set(action.depends_on) - known
             if missing:
-                raise ValueError(
-                    f"action {action.action_id} depends on unknown {sorted(missing)}"
-                )
+                raise ValueError(f"action {action.action_id} depends on unknown {sorted(missing)}")
         group_ids = [g.group_id for g in self.atomic_groups]
         if len(group_ids) != len(set(group_ids)):
             raise ValueError("duplicate atomic_group group_ids in plan")
@@ -189,9 +224,7 @@ class Plan(StrictModel):
 
     def content_hash(self) -> str:
         """Deterministic hash of plan structure excluding revision (for repair loop detection)."""
-        canonical_actions = [
-            a.model_dump(mode="json") for a in self.topological_order()
-        ]
+        canonical_actions = [a.model_dump(mode="json") for a in self.topological_order()]
         payload = {
             "task_id": self.task_id,
             "goal_refs": sorted(self.goal_refs),

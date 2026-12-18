@@ -230,6 +230,12 @@ class BusinessVerifier:
             return self._cond_target_exists_in_scope(conn, action, ctx)
         if condition_id == "review_case_not_marked_paid":
             return self._cond_review_case_not_marked_paid(conn, action, ctx)
+        if condition_id == "duplicate_target_exists_in_scope":
+            return self._cond_duplicate_target_exists_in_scope(conn, action, ctx)
+        if condition_id == "order_branch_empty_for_fix":
+            return self._cond_order_branch_empty_for_fix(conn, action, ctx)
+        if condition_id == "settlement_evidence_confirms_branch":
+            return self._cond_settlement_evidence_confirms_branch(conn, action, ctx)
         raise ValueError(f"Unknown backend condition_id: {condition_id}")
 
     def _cond_payment_exists_confirmed(
@@ -876,6 +882,162 @@ class BusinessVerifier:
                     allowed_repair_ops=[EditOp.DEFER, EditOp.REMOVE],
                     sanitized_detail=(
                         f"Order {order_id} has an open review case and must not be Paid."
+                    ),
+                )
+            ]
+        return []
+
+    def _cond_duplicate_target_exists_in_scope(
+        self,
+        conn: sqlite3.Connection,
+        action: Action,
+        ctx: ExecutionContext,
+    ) -> list[Violation]:
+        dup_of = str(action.args["duplicate_of"])
+        pid = str(action.args["payment_id"])
+        if dup_of == pid:
+            return [
+                Violation(
+                    code=ViolationCode.PRECONDITION_FAILED,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="duplicate_target_distinct",
+                    resource_keys=[f"payment:{pid}"],
+                    repairable=False,
+                    sanitized_detail="A payment cannot be marked as a duplicate of itself.",
+                )
+            ]
+        row = conn.execute(
+            "SELECT branch_scope FROM payments WHERE payment_id = ? AND tenant_id = ?",
+            (dup_of, ctx.tenant_id),
+        ).fetchone()
+        if row is None or str(row["branch_scope"]) not in set(ctx.scope.branch_ids):
+            return [
+                Violation(
+                    code=ViolationCode.BRANCH_OUT_OF_SCOPE
+                    if row is not None
+                    else ViolationCode.PRECONDITION_FAILED,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="duplicate_target_exists_in_scope",
+                    resource_keys=[f"payment:{dup_of}"],
+                    repairable=False,
+                    sanitized_detail="Referenced canonical payment does not exist in scope.",
+                )
+            ]
+        return []
+
+    def _cond_order_branch_empty_for_fix(
+        self,
+        conn: sqlite3.Connection,
+        action: Action,
+        ctx: ExecutionContext,
+    ) -> list[Violation]:
+        order_id = str(action.args["order_id"])
+        target_branch = str(action.args["branch_id"])
+        if target_branch not in set(ctx.scope.branch_ids):
+            return [
+                Violation(
+                    code=ViolationCode.BRANCH_OUT_OF_SCOPE,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="R06_BRANCH_SCOPE_STRICT",
+                    resource_keys=[f"order:{order_id}"],
+                    repairable=False,
+                    sanitized_detail="Target branch_id is outside authorized branch scope.",
+                )
+            ]
+        row = conn.execute(
+            "SELECT branch_id FROM orders WHERE order_id = ? AND tenant_id = ?",
+            (order_id, ctx.tenant_id),
+        ).fetchone()
+        if row is None:
+            return [
+                Violation(
+                    code=ViolationCode.PRECONDITION_FAILED,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="order_branch_empty_for_fix",
+                    resource_keys=[f"order:{order_id}"],
+                    repairable=False,
+                    sanitized_detail=f"Order {order_id} does not exist.",
+                )
+            ]
+        current_branch = str(row["branch_id"])
+        if current_branch not in ("", "UNASSIGNED"):
+            return [
+                Violation(
+                    code=ViolationCode.PRECONDITION_FAILED,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="order_branch_empty_for_fix",
+                    resource_keys=[f"order:{order_id}"],
+                    repairable=True,
+                    allowed_repair_ops=[EditOp.REMOVE],
+                    sanitized_detail=(
+                        f"Order {order_id} already has branch_id={current_branch!r}; "
+                        "fix_branch only updates empty branch_id."
+                    ),
+                )
+            ]
+        return []
+
+    def _cond_settlement_evidence_confirms_branch(
+        self,
+        conn: sqlite3.Connection,
+        action: Action,
+        ctx: ExecutionContext,
+    ) -> list[Violation]:
+        order_id = str(action.args["order_id"])
+        target_branch = str(action.args["branch_id"])
+        if not action.evidence_ids:
+            return [
+                Violation(
+                    code=ViolationCode.MISSING_EVIDENCE,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="settlement_evidence_confirms_branch",
+                    resource_keys=[f"order:{order_id}"],
+                    repairable=True,
+                    allowed_repair_ops=[EditOp.DEFER, EditOp.REMOVE],
+                    sanitized_detail=(
+                        "fix_branch requires settlement evidence confirming the branch."
+                    ),
+                )
+            ]
+        placeholders = ",".join("?" for _ in action.evidence_ids)
+        rows = conn.execute(
+            f"""
+            SELECT evidence_id, branch_scope_json, order_id, eligibility, revoked
+            FROM evidence
+            WHERE tenant_id = ? AND evidence_id IN ({placeholders})
+            """,
+            (ctx.tenant_id, *action.evidence_ids),
+        ).fetchall()
+        valid = False
+        for r in rows:
+            if int(r["revoked"]) != 0:
+                continue
+            if str(r["eligibility"]) not in ELIGIBLE_ALLOCATION_STATUSES:
+                continue
+            if r["order_id"] is not None and str(r["order_id"]) != order_id:
+                continue
+            branches = json.loads(str(r["branch_scope_json"]))
+            if target_branch in branches:
+                valid = True
+                break
+        if not valid:
+            return [
+                Violation(
+                    code=ViolationCode.INELIGIBLE_EVIDENCE,
+                    stage=ViolationStage.VERIFICATION,
+                    action_id=action.action_id,
+                    rule_id="settlement_evidence_confirms_branch",
+                    resource_keys=[f"order:{order_id}"],
+                    repairable=True,
+                    allowed_repair_ops=[EditOp.DEFER, EditOp.REMOVE],
+                    sanitized_detail=(
+                        f"Evidence does not confirm branch {target_branch!r} for order {order_id}."
                     ),
                 )
             ]

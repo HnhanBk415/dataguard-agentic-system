@@ -191,6 +191,25 @@ class SmtComparisonResult(StrictModel):
     elapsed_ms: StrictInt = Field(ge=0)
 
 
+class PolicyLayerInfo(StrictModel):
+    """Human-readable layer contributing to the compiled effective policy (Figma 7.3)."""
+
+    label: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+
+
+class ActionDecision(StrictModel):
+    """Per-action policy decision for step-by-step inspection (Figma 7.3)."""
+
+    action_id: str = Field(min_length=1)
+    tool: str = Field(min_length=1)
+    allowed: bool
+    rule_id: str | None = None
+    reason: str = ""
+    capability: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
 class PolicyDecision(StrictModel):
     """Decision returned by the Policy Enforcement Engine at a runtime event boundary."""
 
@@ -199,3 +218,5 @@ class PolicyDecision(StrictModel):
     policy_version: str = Field(min_length=1)
     violations: list[Violation] = Field(default_factory=list)
     smt_result: SmtComparisonResult | None = None
+    action_decisions: list[ActionDecision] = Field(default_factory=list)
+    layers: list[PolicyLayerInfo] = Field(default_factory=list)

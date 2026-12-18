@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException
 
 from dataguard.api.deps import get_settings, require_principal
 from dataguard.api.schemas import RunDetailResponse
-from dataguard.core.execution import RunOutcome
+from dataguard.core.execution import RunOutcome, RunStageInfo, RunStatus
 from dataguard.core.plan import Plan
 from dataguard.core.policy_model import PolicyDecision, Principal
 from dataguard.core.settings import AppSettings
@@ -62,8 +62,15 @@ class RunView:
         rev = self.revisions.get(run.revision)
         simulation = rev.simulation if rev else None
         end = self.payload.get("date_end_exclusive")
+        stages = list(run.stages) if run.stages else self._derive_stages()
+        data = run.model_dump()
+        data["stages"] = stages
+        clarifications = list(run.clarifications) or [
+            c for t in run.trace for c in t.payload.get("clarifications", [])
+        ]
+        data["clarifications"] = clarifications
         return RunDetailResponse(
-            **run.model_dump(),
+            **data,
             created_by=self.record.requester_id,
             created_at=self.record.created_at,
             branch_ids=self.record.branch_ids,
@@ -77,8 +84,63 @@ class RunView:
             else None,
             data_version=simulation.data_version if simulation else None,
             policy_version=rev.decision.policy_version if rev else None,
-            clarifications=[c for t in run.trace for c in t.payload.get("clarifications", [])],
         )
+
+    def _derive_stages(self) -> list[RunStageInfo]:
+        run = self.run
+        approved_actor = self.approval.get("approver_id") if self.approval else None
+        approved_at = self.approval.get("decided_at") if self.approval else None
+        committed_actor = run.receipt.committed_by if run.receipt else None
+        committed_at = run.receipt.committed_at if run.receipt else None
+        return [
+            RunStageInfo(
+                name="prepare",
+                label="Chuẩn bị",
+                status="DONE",
+                actor=self.record.requester_id,
+                at=self.record.created_at,
+            ),
+            RunStageInfo(
+                name="awaiting_approval",
+                label="Chờ duyệt",
+                status=(
+                    "DONE"
+                    if approved_actor
+                    or run.status
+                    in (RunStatus.APPROVED, RunStatus.COMMITTED, RunStatus.PARTIAL_COMPLETED)
+                    else ("ACTIVE" if run.status == RunStatus.AWAITING_APPROVAL else "PENDING")
+                ),
+                actor=approved_actor,
+                at=approved_at,
+            ),
+            RunStageInfo(
+                name="approved",
+                label="Đã duyệt",
+                status=(
+                    "DONE"
+                    if run.status
+                    in (RunStatus.APPROVED, RunStatus.COMMITTED, RunStatus.PARTIAL_COMPLETED)
+                    else (
+                        "FAILED"
+                        if run.status in (RunStatus.REJECTED, RunStatus.DRIFTED)
+                        else "PENDING"
+                    )
+                ),
+                actor=approved_actor,
+                at=approved_at,
+            ),
+            RunStageInfo(
+                name="committed",
+                label="Đã ghi sổ",
+                status=(
+                    "DONE"
+                    if run.status in (RunStatus.COMMITTED, RunStatus.PARTIAL_COMPLETED)
+                    else ("FAILED" if run.status == RunStatus.ROLLED_BACK else "PENDING")
+                ),
+                actor=committed_actor,
+                at=committed_at,
+            ),
+        ]
 
     @property
     def residual(self):

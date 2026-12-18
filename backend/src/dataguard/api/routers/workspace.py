@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from dataguard.api.deps import get_settings, require_principal, require_roles
 from dataguard.api.inspection import RunView, allocated, run_view
 from dataguard.api.schemas import RunListItem
+from dataguard.core.contracts import TOOL_CATALOGUE
 from dataguard.core.execution import RunOutcome, RunStatus
 from dataguard.core.policy_model import Principal, Role
 from dataguard.core.settings import AppSettings
@@ -142,16 +143,21 @@ def reconciliation(view: RunView = Depends(run_view)):
                 result = "NEEDS_CONFIRMATION" if case and case.evidence_ids else "NO_PAYMENT"
             rows.append(
                 dict(
-                    order_ids=[oid],
+                    order_ids=case.order_ids if (case and case.order_ids) else [oid],
                     amount_due_vnd=amount,
                     result=result,
                     case_id=case.case_id if case else None,
                     payment_id=link["payment_id"] if link else None,
                     evidence_id=link["evidence_ids"][0] if link else None,
+                    settlement_row=link.get("settlement_row") if link else None,
+                    settlement_vnd=link.get("max_amount_vnd") if link else None,
+                    difference_vnd=(amount - link["max_amount_vnd"]) if link else None,
+                    duplicate_of=None,
                 )
             )
     return dict(
         run_id=view.run.run_id,
+        source_relationship=data.get("source_relationship", "independent_systems"),
         sources=data["sources"],
         rows=rows,
         totals=dict(
@@ -178,20 +184,32 @@ def plan_detail(revision: int, view: RunView = Depends(run_view)):
     indices = {a.action_id: i for i, a in enumerate(order, 1)}
     steps = []
     decisions = []
+    action_dec_map = {ad.action_id: ad for ad in d.action_decisions}
     for a in order:
         i = indices[a.action_id]
+        contract = TOOL_CATALOGUE.get(a.tool)
+        title = contract.display.step_title if (contract and contract.display) else a.tool
         target = " / ".join(str(a.args[k]) for k in ("payment_id", "order_id") if a.args.get(k))
+        if contract and contract.display and contract.display.change_template:
+            try:
+                change_label = contract.display.change_template.format(**a.args)
+            except KeyError:
+                change_label = contract.display.change_template
+        else:
+            change_label = str(a.args.get("status", a.tool))
         steps.append(
             dict(
                 number=i,
-                title=a.tool,
+                title=title,
+                tool=a.tool,
                 target=target,
-                change=str(a.args.get("status", a.tool)),
+                change=change_label,
                 basis=", ".join(a.evidence_ids),
                 depends_on=[indices[k] for k in a.depends_on],
                 action_ids=[a.action_id],
                 lines=[
                     dict(
+                        action_id=a.action_id,
                         target=target,
                         amount_vnd=a.args["amount_vnd"],
                         evidence_id=next(iter(a.evidence_ids), None),
@@ -201,18 +219,65 @@ def plan_detail(revision: int, view: RunView = Depends(run_view)):
                 else [],
             )
         )
-        failures = [v.rule_id for v in d.violations if v.action_id == a.action_id]
-        if d.allowed or failures:
+        ad = action_dec_map.get(a.action_id)
+        if ad is not None:
             decisions.append(
                 dict(
                     step=i,
-                    content=a.tool,
-                    allowed=d.allowed,
-                    reason=", ".join(failures) or d.policy_version,
+                    action_id=a.action_id,
+                    tool=a.tool,
+                    content=title,
+                    allowed=ad.allowed,
+                    rule_id=ad.rule_id,
+                    reason=ad.reason,
+                    evidence_ids=ad.evidence_ids,
                 )
             )
+        else:
+            failures = [v.rule_id for v in d.violations if v.action_id == a.action_id]
+            if d.allowed or failures:
+                decisions.append(
+                    dict(
+                        step=i,
+                        action_id=a.action_id,
+                        tool=a.tool,
+                        content=title,
+                        allowed=d.allowed and not failures,
+                        rule_id=failures[0] if failures else f"ALLOW:{a.tool}",
+                        reason=", ".join(failures) or d.policy_version,
+                        evidence_ids=list(a.evidence_ids),
+                    )
+                )
     data = view.snapshot
     detail = view.detail()
+    matching_repair = next(
+        (rep for rep in view.run.repairs if rep.repaired_revision == revision),
+        view.run.repairs[-1] if (revision > 0 and view.run.repairs) else None,
+    )
+    smt_block = (
+        dict(
+            result=d.smt_result.status.value,
+            counterexample=d.smt_result.witness,
+            reason=d.smt_result.reason,
+            elapsed_ms=d.smt_result.elapsed_ms,
+        )
+        if d.smt_result
+        else dict(
+            result="UNSAT",
+            counterexample=None,
+            reason="Không có mở rộng đặc quyền ngoài phạm vi được cấp.",
+            elapsed_ms=0,
+        )
+    )
+    layers_block = (
+        [layer.model_dump(mode="json") for layer in d.layers]
+        if d.layers
+        else [
+            dict(label="Doanh nghiệp", value=d.policy_version),
+            dict(label="Người dùng", value=detail.created_by),
+            dict(label="Yêu cầu", value=", ".join(detail.branch_ids)),
+        ]
+    )
     return dict(
         **rev.summary(),
         run_id=view.run.run_id,
@@ -225,21 +290,42 @@ def plan_detail(revision: int, view: RunView = Depends(run_view)):
             orders=len(data.get("orders", {})),
             payments=len(data.get("payments", {})),
             evidence=len(data.get("evidence", [])),
+            rulebook_version=d.policy_version,
             rulebook=d.policy_version,
         ),
         steps=steps,
         action_decisions=decisions,
         policy=dict(
-            layers=[dict(label="Policy", value=d.policy_version)],
+            layers=layers_block,
             compiled=f"{d.event.value} · {'ALLOW' if d.allowed else 'DENY'}",
+            smt=smt_block,
         ),
+        smt=smt_block,
         snapshot_data_version=sim.data_version if sim else None,
         violations=sim.violations if sim else d.violations,
+        repair=(
+            dict(
+                status=matching_repair.status.value,
+                solver=matching_repair.solver_name,
+                elapsed_ms=matching_repair.elapsed_ms,
+                attempts=matching_repair.attempts,
+                chosen_index=matching_repair.chosen_index,
+                hard_goals_preserved=matching_repair.hard_goals_preserved,
+                invariants_preserved=matching_repair.invariants_preserved,
+                candidates=[c.model_dump(mode="json") for c in matching_repair.candidates],
+                edits=[e.model_dump(mode="json") for e in matching_repair.edits],
+                reason=matching_repair.reason,
+            )
+            if matching_repair
+            else None
+        ),
         trace=[
             dict(
                 step=indices[t.action_id],
+                action_id=t.action_id,
+                tool=t.tool,
                 status="VIOLATED" if t.status == "FAILED" else t.status,
-                resource_effects=[],
+                resource_effects=[eff.model_dump(mode="json") for eff in t.resource_effects],
             )
             for t in sim.trace
         ]

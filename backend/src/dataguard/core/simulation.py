@@ -47,18 +47,30 @@ class ReadDependency(StrictModel):
     fingerprint: str = Field(min_length=1)
 
 
+class ResourceEffect(StrictModel):
+    """Cumulative resource balance transition recorded after an action (Figma 7.4/7.6)."""
+
+    resource: str = Field(min_length=1)
+    before_vnd: StrictInt = Field(ge=0)
+    delta_vnd: StrictInt
+    after_vnd: StrictInt = Field(ge=0)
+    limit_vnd: StrictInt = Field(ge=0)
+    remaining_vnd: StrictInt
+
+
 class ActionTraceStep(StrictModel):
     """Execution and verification trace for one action inside the sandbox."""
 
     action_id: str = Field(min_length=1)
     tool: str = Field(min_length=1)
     order_index: StrictInt = Field(ge=0)
-    status: str = Field(pattern="^(PASSED|FAILED|SKIPPED)$")
+    status: str = Field(pattern="^(PASSED|FAILED|SKIPPED|WAITING_HUMAN)$")
     pre_checks_passed: bool
     post_checks_passed: bool
     always_invariants_passed: bool
     row_changes_count: StrictInt = Field(default=0, ge=0)
     violations: list[Violation] = Field(default_factory=list)
+    resource_effects: list[ResourceEffect] = Field(default_factory=list)
 
 
 class SimulationResult(StrictModel):

@@ -119,6 +119,17 @@ class ToolRegistry:
                 pid = str(args["payment_id"])
                 payment_ids.append(pid)
                 record_keys.append(f"payment:{pid}")
+        elif action.tool == WriteToolName.MARK_DUPLICATE.value:
+            tables_read.update({"payments", "payment_duplicate_flags", "evidence"})
+            pid = str(args["payment_id"])
+            dup_of = str(args["duplicate_of"])
+            payment_ids.extend([pid, dup_of])
+            record_keys.extend([f"payment:{pid}", f"payment:{dup_of}"])
+        elif action.tool == WriteToolName.FIX_BRANCH.value:
+            tables_read.update({"orders", "settlement_records", "evidence"})
+            oid = str(args["order_id"])
+            order_ids.append(oid)
+            record_keys.append(f"order:{oid}")
 
         return ResourceFootprint(
             tables_read=sorted(tables_read),
