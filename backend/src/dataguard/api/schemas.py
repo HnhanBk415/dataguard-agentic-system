@@ -88,6 +88,21 @@ class ImportMetadataResponse(StrictModel):
     created_at: datetime
 
 
+class ImportListItem(StrictModel):
+    import_id: str
+    filename: str
+    source_type: Literal["csv", "xlsx", "sqlite"]
+    row_count: StrictInt = Field(ge=0)
+    uploaded_by: str
+    mapping_status: Literal["pending", "confirmed", "rejected"]
+    created_at: datetime
+
+
+class ImportListResponse(StrictModel):
+    items: list[ImportListItem]
+    next_cursor: str | None = None
+
+
 class ColumnMappingProposal(StrictModel):
     canonical_field: str = Field(min_length=1)
     source_column: str = Field(min_length=1)

@@ -116,6 +116,29 @@ def test_scope_and_role_are_enforced_by_the_server(api) -> None:
     assert _upload(client, approver, "y.csv", ORDERS).status_code == 403
 
 
+def test_import_listing_scopes_before_filtering_and_paging(api) -> None:
+    client, login, _ = api
+    path = "/api/v1/imports"
+    assert client.get(path).status_code == 401
+    accountant = login("accountant_a")
+    for name in ("one.csv", "two.csv"):
+        uploaded = _upload(client, accountant, name, ORDERS)
+        assert uploaded.status_code == 200
+    query = {"status": "pending", "limit": 1}
+    first = client.get(path, params=query, headers=accountant).json()
+    assert first["next_cursor"] == first["items"][0]["import_id"]
+    second = client.get(
+        path, params={**query, "cursor": first["next_cursor"]}, headers=accountant
+    ).json()
+    assert {first["items"][0]["filename"], second["items"][0]["filename"]} == {
+        "one.csv", "two.csv"
+    }
+    assert second["next_cursor"] is None
+    manager = login("manager_a")
+    filtered = client.get(path, params=query, headers=manager).json()
+    assert filtered == {"items": [], "next_cursor": None}
+
+
 @pytest.mark.parametrize(
     ("data", "fragment"),
     [

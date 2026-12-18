@@ -10,6 +10,7 @@ from uuid import uuid4
 from dataguard.core.base import canonical_json, utc_now
 from dataguard.core.evidence import SourceLocator
 from dataguard.core.policy_model import Principal, Role
+from dataguard.evidence.graph import RecordNode, provenance_edges, record_edges
 
 from .fingerprint import import_fingerprint
 from .loaders import LoadedSource, LoadedTable, SourceType, load_source
@@ -127,9 +128,37 @@ def register_import(
         return Registration(import_id, key, True)
 
 
+def _link_order(
+    conn: sqlite3.Connection, tenant: str, values: dict[str, str | int], now: str
+) -> None:
+    args = {**values, "tenant": tenant, "now": now}
+    conn.execute(
+        """INSERT INTO orders (
+               order_id, tenant_id, branch_id, order_date, amount_vnd,
+               currency, payment_status, updated_at
+           ) VALUES (
+               :order_id, :tenant, :branch_id, :order_date, :amount_vnd,
+               :currency, :payment_status, :now
+           ) ON CONFLICT (order_id) DO NOTHING""",
+        args,
+    )
+    stored = conn.execute(
+        """SELECT order_date, amount_vnd, currency FROM orders
+           WHERE order_id = :order_id AND tenant_id = :tenant AND branch_id = :branch_id""",
+        args,
+    ).fetchone()
+    if (
+        stored is None
+        or normalize_timestamp(stored["order_date"]) != values["order_date"]
+        or stored["amount_vnd"] != values["amount_vnd"]
+        or stored["currency"] != values["currency"]
+    ):
+        raise ImportConflict("conflicting order in the canonical ledger")
+
+
 def _link_payment(
     conn: sqlite3.Connection, tenant: str, candidate: PaymentCandidate, now: str
-) -> None:
+) -> str:
     values = dict(candidate.values)
     args = {**values, "payment_id": uuid4().hex, "tenant": tenant}
     conn.execute(
@@ -158,6 +187,39 @@ def _link_payment(
            VALUES (?,?,?,?,'R08_PROVIDER_TXN_IDENTITY',?)""",
         ((uuid4().hex, tenant, existing["payment_id"], ref, now) for ref in candidate.row_refs),
     )
+    return str(existing["payment_id"])
+
+
+def _restore_import_provenance(
+    conn: sqlite3.Connection, tenant_id: str, import_id: str, entity: str, now: str
+) -> None:
+    """Complete the canonical links for imports processed before provenance was recorded."""
+    rows = conn.execute(
+        """SELECT s.source_record_id, s.normalized_json, l.payment_id
+           FROM source_records s
+           LEFT JOIN payment_source_links l
+             ON l.source_record_id = s.source_record_id AND l.tenant_id = s.tenant_id
+           WHERE s.tenant_id = ? AND s.import_id = ?
+             AND NOT EXISTS (
+                 SELECT 1 FROM evidence_edges e
+                 WHERE e.tenant_id = s.tenant_id AND e.edge_type = 'EXTRACTED_FROM'
+                   AND e.from_node_type = 'SourceRecord' AND e.to_node_type = 'Source'
+                   AND e.from_node_id = s.source_record_id AND e.to_node_id = s.import_id
+             )""",
+        (tenant_id, import_id),
+    ).fetchall()
+    provenance: list[RecordNode] = []
+    for row in rows:
+        entity_id = row["payment_id"]
+        if entity == "orders":
+            values = json.loads(row["normalized_json"])
+            _link_order(conn, tenant_id, values, now)
+            entity_id = str(values["order_id"])
+        if entity == "payments" and entity_id is None:
+            raise ImportConflict("processed payment has no canonical source link")
+        provenance.append(RecordNode(row["source_record_id"], import_id, entity_id))
+    if record_edges(conn, tenant_id, provenance_edges(provenance, ()), now):
+        _advance_version(conn, now)
 
 
 def materialize_import(
@@ -196,6 +258,9 @@ def materialize_import(
                 mapping.source_version,
             ):
                 raise ImportConflict("source was already processed under another revision")
+            _restore_import_provenance(
+                conn, principal.tenant_id, import_id, mapping.entity, utc_now().isoformat()
+            )
             return ImportResult(
                 import_id, receipt["source_records"], receipt["payment_links"], True
             )
@@ -207,6 +272,7 @@ def materialize_import(
         branches = frozenset(json.loads(schema["branch_ids_json"]))
         now = utc_now().isoformat()
         payments = []
+        provenance: list[RecordNode] = []
         for row in table.rows:
             normalized = normalize_row(
                 row.values, mapping.entity, mapping.column_mapping, known_branches=branches
@@ -238,13 +304,22 @@ def materialize_import(
                     now,
                 ),
             )
-            if mapping.entity == "payments":
+            if mapping.entity == "orders":
+                _link_order(conn, principal.tenant_id, normalized, now)
+                provenance.append(RecordNode(record_id, import_id, str(normalized["order_id"])))
+            elif mapping.entity == "payments":
                 payments.append((record_id, normalized))
+            else:
+                provenance.append(RecordNode(record_id, import_id))
         candidates, conflicts = deduplicate_payments(principal.tenant_id, payments)
         if conflicts:
             raise ImportConflict("conflicting provider transaction")
         for candidate in candidates:
-            _link_payment(conn, principal.tenant_id, candidate, now)
+            payment_id = _link_payment(conn, principal.tenant_id, candidate, now)
+            provenance.extend(
+                RecordNode(str(row_ref), import_id, payment_id) for row_ref in candidate.row_refs
+            )
+        record_edges(conn, principal.tenant_id, provenance_edges(provenance, ()), now)
         conn.execute(
             "INSERT INTO import_receipts VALUES (?,?,?,?,?)",
             (
