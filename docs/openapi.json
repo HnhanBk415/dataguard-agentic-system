@@ -1,6 +1,60 @@
 {
   "components": {
     "schemas": {
+      "AcceptInvitationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "AcceptInvitationRequest",
+        "type": "object"
+      },
+      "AcceptInvitationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "activated": {
+            "default": true,
+            "title": "Activated",
+            "type": "boolean"
+          },
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Branch Ids",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "tenant_id",
+          "roles",
+          "branch_ids"
+        ],
+        "title": "AcceptInvitationResponse",
+        "type": "object"
+      },
       "Action": {
         "additionalProperties": false,
         "description": "One strictly validated step in a Plan DAG.",
@@ -248,6 +302,27 @@
         ],
         "title": "BaselineDelta",
         "type": "string"
+      },
+      "Body_post_intake_message_api_v1_intake_sessions__session_id__messages_post": {
+        "properties": {
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "format": "binary",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "title": "Body_post_intake_message_api_v1_intake_sessions__session_id__messages_post",
+        "type": "object"
       },
       "Body_upload_import_api_v1_imports_post": {
         "properties": {
@@ -613,6 +688,13 @@
             "title": "Entity",
             "type": "string"
           },
+          "ignored_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Columns",
+            "type": "array"
+          },
           "schema_variant": {
             "minLength": 1,
             "title": "Schema Variant",
@@ -788,6 +870,17 @@
             "title": "Import Ids",
             "type": "array"
           },
+          "intake_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intake Session Id"
+          },
           "query": {
             "minLength": 1,
             "title": "Query",
@@ -920,6 +1013,57 @@
           "status"
         ],
         "title": "DiscrepancyCaseSummary",
+        "type": "object"
+      },
+      "DraftRequest": {
+        "additionalProperties": false,
+        "description": "Separated agent task draft produced from user chat messages only (NFR-02).",
+        "properties": {
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Branch Ids",
+            "type": "array"
+          },
+          "date_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date End"
+          },
+          "date_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Start"
+          },
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "status": {
+            "default": "waiting_for_data",
+            "enum": [
+              "waiting_for_data",
+              "ready_for_run"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "DraftRequest",
         "type": "object"
       },
       "DriftFieldChange": {
@@ -1166,6 +1310,117 @@
         ],
         "title": "EvidenceRelation",
         "type": "string"
+      },
+      "FileSummary": {
+        "additionalProperties": false,
+        "description": "Structured metadata extracted by read-only `preview_upload` tool (never raw cell prompt).",
+        "properties": {
+          "branch_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Column"
+          },
+          "detected_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Detected Columns",
+            "type": "array"
+          },
+          "file_id": {
+            "minLength": 1,
+            "title": "File Id",
+            "type": "string"
+          },
+          "file_sha256": {
+            "minLength": 1,
+            "title": "File Sha256",
+            "type": "string"
+          },
+          "filename": {
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "import_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Id"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "row_count": {
+            "minimum": 0.0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "source_name": {
+            "default": "",
+            "title": "Source Name",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "csv",
+              "xlsx",
+              "sqlite"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "filename",
+          "source_type",
+          "file_sha256",
+          "row_count"
+        ],
+        "title": "FileSummary",
+        "type": "object"
       },
       "HTTPValidationError": {
         "properties": {
@@ -1441,6 +1696,16 @@
             },
             "title": "Warnings",
             "type": "array"
+          },
+          "warnings_by_column": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Warnings By Column",
+            "type": "object"
           }
         },
         "required": [
@@ -1508,6 +1773,131 @@
           "mapping_status"
         ],
         "title": "ImportUploadResponse",
+        "type": "object"
+      },
+      "IntakeMessage": {
+        "additionalProperties": false,
+        "description": "Single turn in an intake chat session.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileSummary"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "message_id": {
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "suggested_replies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggested Replies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message_id",
+          "role",
+          "content"
+        ],
+        "title": "IntakeMessage",
+        "type": "object"
+      },
+      "IntakeSession": {
+        "additionalProperties": false,
+        "description": "Persistent UC-03 chat session separating untrusted file data from user instructions.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_status": {
+            "default": "pending_upload",
+            "enum": [
+              "pending_upload",
+              "pending_mapping",
+              "confirmed"
+            ],
+            "title": "Data Status",
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/DraftRequest"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileSummary"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "import_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Import Ids",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "session_id": {
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_relationship": {
+            "$ref": "#/components/schemas/SourceRelationship",
+            "default": "unknown"
+          },
+          "tenant_id": {
+            "minLength": 1,
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tenant_id",
+          "user_id"
+        ],
+        "title": "IntakeSession",
         "type": "object"
       },
       "MatchCandidateItem": {
@@ -1723,6 +2113,57 @@
           "reason"
         ],
         "title": "PlanEdit",
+        "type": "object"
+      },
+      "RejectMappingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RejectMappingRequest",
+        "type": "object"
+      },
+      "RejectMappingResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "import_id": {
+            "title": "Import Id",
+            "type": "string"
+          },
+          "mapping_status": {
+            "const": "rejected",
+            "title": "Mapping Status",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "rejected_at": {
+            "format": "date-time",
+            "title": "Rejected At",
+            "type": "string"
+          },
+          "rejected_by": {
+            "title": "Rejected By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id",
+          "mapping_status",
+          "reason",
+          "rejected_by",
+          "rejected_at"
+        ],
+        "title": "RejectMappingResponse",
         "type": "object"
       },
       "RepairCandidateSummary": {
@@ -2979,6 +3420,15 @@
         "title": "SourceLocator",
         "type": "object"
       },
+      "SourceRelationship": {
+        "enum": [
+          "same_ledger",
+          "independent_systems",
+          "unknown"
+        ],
+        "title": "SourceRelationship",
+        "type": "string"
+      },
       "TraceEvent": {
         "additionalProperties": false,
         "description": "Scoped canonical trace / hash-chain audit event.",
@@ -3330,6 +3780,108 @@
         "summary": "Inbox",
         "tags": [
           "workspace"
+        ]
+      }
+    },
+    "/api/v1/auth/invitations/{code}/accept": {
+      "post": {
+        "operationId": "accept_invitation_api_v1_auth_invitations__code__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptInvitationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Activate user account from invitation code (410 if expired/used)",
+        "tags": [
+          "session"
         ]
       }
     },
@@ -3781,6 +4333,98 @@
         ]
       }
     },
+    "/api/v1/imports/{import_id}/mapping/reject": {
+      "post": {
+        "operationId": "reject_import_mapping_api_v1_imports__import_id__mapping_reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectMappingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectMappingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          }
+        },
+        "summary": "Reject an import column mapping with mandatory reason (admin only)",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
     "/api/v1/imports/{import_id}/schema": {
       "get": {
         "operationId": "get_import_schema_api_v1_imports__import_id__schema_get",
@@ -3891,6 +4535,382 @@
         "summary": "Preview detected source schema and mapping proposal",
         "tags": [
           "imports"
+        ]
+      }
+    },
+    "/api/v1/intake/sessions": {
+      "post": {
+        "operationId": "start_intake_session_api_v1_intake_sessions_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Create a new multi-turn UC-03 intake chat session",
+        "tags": [
+          "intake-chat"
+        ]
+      }
+    },
+    "/api/v1/intake/sessions/{session_id}": {
+      "get": {
+        "operationId": "get_intake_session_api_v1_intake_sessions__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Fetch full intake chat history, file summaries, source relationship, and draft",
+        "tags": [
+          "intake-chat"
+        ]
+      }
+    },
+    "/api/v1/intake/sessions/{session_id}/messages": {
+      "post": {
+        "operationId": "post_intake_message_api_v1_intake_sessions__session_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stream",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Stream",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_intake_message_api_v1_intake_sessions__session_id__messages_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Send a chat message with optional multiple files (JSON default or ?stream=true SSE)",
+        "tags": [
+          "intake-chat"
+        ]
+      }
+    },
+    "/api/v1/intake/sessions/{session_id}/submit": {
+      "post": {
+        "operationId": "submit_intake_session_api_v1_intake_sessions__session_id__submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit Intake Session Api V1 Intake Sessions  Session Id  Submit Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Commit staged intake files into /imports (409 duplicate, 422 invalid)",
+        "tags": [
+          "intake-chat"
         ]
       }
     },

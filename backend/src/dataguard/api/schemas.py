@@ -117,6 +117,7 @@ class ImportSchemaPreviewResponse(StrictModel):
     sample_rows: list[dict[str, Any]]
     proposed_mapping: list[ColumnMappingProposal]
     warnings: list[str] = Field(default_factory=list)
+    warnings_by_column: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class ConfirmMappingRequest(StrictModel):
@@ -124,6 +125,19 @@ class ConfirmMappingRequest(StrictModel):
     schema_variant: str = Field(min_length=1)
     entity: Literal["orders", "payments", "settlement_records"]
     column_mapping: dict[str, str] = Field(min_length=1)
+    ignored_columns: list[str] = Field(default_factory=list)
+
+
+class RejectMappingRequest(StrictModel):
+    reason: str = Field(min_length=1)
+
+
+class RejectMappingResponse(StrictModel):
+    import_id: str
+    mapping_status: Literal["rejected"]
+    reason: str
+    rejected_by: str
+    rejected_at: datetime
 
 
 class ConfirmMappingResponse(StrictModel):
@@ -154,6 +168,7 @@ class RuleValidationResponse(StrictModel):
 class CreateRunRequest(StrictModel):
     query: str = Field(min_length=1)
     import_ids: list[str] = Field(default_factory=list)
+    intake_session_id: str | None = None
     branch_ids: list[str] = Field(min_length=1)
     date_start: datetime
     date_end_exclusive: datetime

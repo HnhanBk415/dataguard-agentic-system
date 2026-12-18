@@ -114,6 +114,13 @@ def main(argv: list[str] | None = None) -> None:
         help="Destination path for OpenAPI JSON snapshot.",
     )
 
+    mcp_parser = sub.add_parser(
+        "mcp",
+        help="Run DataGuard read-only MCP server over stdio.",
+    )
+    mcp_sub = mcp_parser.add_subparsers(dest="mcp_command", required=True)
+    mcp_sub.add_parser("serve", help="Start read-only MCP server on stdio.")
+
     args = parser.parse_args(argv)
     if args.command == "migrate":
         _cmd_migrate(settings.resolved_db_path)
@@ -135,6 +142,11 @@ def main(argv: list[str] | None = None) -> None:
         )
     elif args.command == "export-openapi":
         _cmd_export_openapi(args.output)
+    elif args.command == "mcp" and args.mcp_command == "serve":
+        from dataguard.mcp.server import create_mcp_server
+
+        server = create_mcp_server()
+        server.run(transport="stdio")
 
 
 if __name__ == "__main__":
