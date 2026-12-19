@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal, TypedDict
@@ -17,9 +18,16 @@ from dataguard.core.plan import Action, ActionKind, AtomicGroup, Plan, WriteTool
 from dataguard.core.policy_model import EffectivePolicy, Principal, TaskScope
 from dataguard.core.violation import Violation, ViolationCode, ViolationStage
 from dataguard.mcp.client import ReadCallRecord, ScopedMCPClient
-from dataguard.mcp.read_tools import ReadBackend, ScopedReadContext, ScopedReadGateway
+from dataguard.mcp.read_tools import (
+    MCPToolResult,
+    ReadBackend,
+    ScopedReadContext,
+    ScopedReadGateway,
+)
+from dataguard.planner.batching import select_batch
 from dataguard.planner.intent import (
     DEFAULT_BUSINESS_TZ,
+    ClarificationCode,
     ClarificationItem,
     TaskIntent,
     parse_vietnamese_task_intent,
@@ -33,6 +41,7 @@ from dataguard.planner.prompts import (
 from dataguard.planner.task_scope import ScopeResolutionError, build_task_scope
 
 DEFAULT_MAX_VALIDATION_RETRIES = 2
+PAGE = 100  # the most rows one scoped read returns
 
 
 class PlannerStatus(StrEnum):
@@ -48,7 +57,9 @@ class PlannerResult(StrictModel):
     """Typed outcome emitted by the LangGraph planner (never executes writes)."""
 
     status: PlannerStatus
-    context_bundle: ScopedContextBundle | None = None
+    context_bundle: ScopedContextBundle | None = None  # what the planner was shown
+    overview: ScopedContextBundle | None = None  # everything in scope, for cases and totals
+    remaining_order_ids: list[str] = Field(default_factory=list)  # left for a following run
     intent: TaskIntent | None = None
     scope: TaskScope | None = None
     plan: Plan | None = None
@@ -82,6 +93,8 @@ class PlannerGraphState(TypedDict, total=False):
     scope: TaskScope | None
     effective_policy: EffectivePolicy | None
     context_bundle: ScopedContextBundle | None
+    overview: ScopedContextBundle | None
+    remaining_order_ids: list[str]
     read_calls: list[ReadCallRecord]
     proposal: LLMPlanProposal | None
     llm_meta: LLMResponse | None
@@ -323,19 +336,37 @@ def build_planner_graph(
         )
         client = ScopedMCPClient(gateway, ctx)
 
-        rules_res = client.get_business_rules()
-        orders_res = client.search_orders(limit=100, offset=0)
-        payments_res = client.search_payments(limit=100, offset=0)
-        recon_res = client.reconcile_records()
-        evidence_res = client.get_record_evidence()
-
-        all_results = (rules_res, orders_res, payments_res, recon_res, evidence_res)
         denied_violations: list[Violation] = []
-        for res in all_results:
-            if not res.ok:
-                denied_violations.extend(res.violations)
+        # Five calls stay reserved for rules, reconciliation and evidence.
+        max_pages = max(1, (max_read_calls - 5) // 2)
 
-        if denied_violations:
+        def read_all(search: Callable[..., MCPToolResult], key: str) -> list[dict] | None:
+            """Every row in scope, or None when there are more than the read budget allows."""
+            rows: list[dict] = []
+            for page in range(max_pages):
+                res = search(limit=PAGE, offset=page * PAGE)
+                if not res.ok:
+                    denied_violations.extend(res.violations)
+                    return rows
+                found = res.data.get(key, [])
+                rows.extend(found)
+                if len(found) < PAGE:
+                    return rows
+            return None
+
+        def read_evidence(ids: list[str] | None) -> list[dict]:
+            chunks: list[list[str] | None] = [None]
+            if ids is not None:
+                chunks = [ids[i : i + PAGE] for i in range(0, len(ids), PAGE)]
+            rows: list[dict] = []
+            for chunk in chunks:
+                res = client.get_record_evidence(chunk)
+                if not res.ok:
+                    denied_violations.extend(res.violations)
+                rows.extend(res.data.get("evidence", []))
+            return rows
+
+        def denied() -> dict[str, Any]:
             return {
                 "read_calls": client.history,
                 "status": PlannerStatus.READ_DENIED,
@@ -344,7 +375,65 @@ def build_planner_graph(
                 "error_message": "One or more scoped MCP reads were denied by policy.",
             }
 
-        ev_items = evidence_res.data.get("evidence", [])
+        rules_res = client.get_business_rules()
+        orders = read_all(client.search_orders, "orders")
+        payments = read_all(client.search_payments, "payments")
+        if orders is None or payments is None:
+            return {
+                "read_calls": client.history,
+                "status": PlannerStatus.CLARIFICATION_REQUIRED,
+                "clarifications": [
+                    ClarificationItem(
+                        field="Khoảng ngày",
+                        code=ClarificationCode.TOO_MANY_RECORDS,
+                        message=(
+                            f"Phạm vi này có từ {max_pages * PAGE} đơn hàng hoặc giao dịch "
+                            "trở lên. Hãy chọn khoảng ngày ngắn hơn."
+                        ),
+                    )
+                ],
+            }
+        recon_res = client.reconcile_records()
+        for res in (rules_res, recon_res):
+            if not res.ok:
+                denied_violations.extend(res.violations)
+        if denied_violations:
+            return denied()
+
+        rules = rules_res.data.get("rules", [])
+        cases = recon_res.data.get("cases", [])
+        links = recon_res.data.get("eligible_links", [])
+        batch, remaining = select_batch(orders, links, effective_policy.budgets)
+        overview = None
+        if not remaining and len(orders) <= PAGE and len(payments) <= PAGE:
+            ev_items = read_evidence(None)
+            if denied_violations:
+                return denied()
+        else:
+            ev_items = []
+        if remaining or len(orders) > PAGE or len(payments) > PAGE or len(ev_items) >= PAGE:
+            # Show the planner only this run's orders. Cases and totals still cover everything.
+            overview = ScopedContextBundle(
+                orders=orders,
+                payments=payments,
+                cases=cases,
+                eligible_links=links,
+                rules=rules,
+                available_evidence_ids=sorted(
+                    {e for item in (*links, *cases) for e in item.get("evidence_ids", [])}
+                ),
+            )
+            chosen = set(batch)
+            orders = [o for o in orders if o["order_id"] in chosen]
+            links = [x for x in links if x["order_id"] in chosen]
+            paying = {x["payment_id"] for x in links}
+            payments = [p for p in payments if p["payment_id"] in paying]
+            cases = [
+                c for c in cases if c.get("order_id") in chosen or c.get("payment_id") in paying
+            ]
+            ev_items = read_evidence(sorted({e for x in links for e in x["evidence_ids"]}))
+            if denied_violations:
+                return denied()
         ev_ids = sorted(
             {
                 str(item["evidence_id"])
@@ -353,16 +442,18 @@ def build_planner_graph(
             }
         )
         bundle = ScopedContextBundle(
-            orders=orders_res.data.get("orders", []),
-            payments=payments_res.data.get("payments", []),
-            cases=recon_res.data.get("cases", []),
-            eligible_links=recon_res.data.get("eligible_links", []),
+            orders=orders,
+            payments=payments,
+            cases=cases,
+            eligible_links=links,
             evidence=ev_items,
-            rules=rules_res.data.get("rules", []),
+            rules=rules,
             available_evidence_ids=ev_ids,
         )
         return {
             "context_bundle": bundle,
+            "overview": overview or bundle,
+            "remaining_order_ids": remaining,
             "read_calls": client.history,
             "validation_attempts": 0,
             "schema_feedback": None,
@@ -377,11 +468,13 @@ def build_planner_graph(
             scope,
             bundle,
             schema_feedback=state.get("schema_feedback"),
+            budgets=state["effective_policy"].budgets,
         )
         req = LLMRequest(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.0,
+            max_output_tokens=16384,  # a plan may hold as many actions as the policy allows
             max_retries=1,
         )
         try:

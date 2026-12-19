@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -15,8 +16,16 @@ from dataguard.evidence.graph import RecordNode, provenance_edges, record_edges
 
 from .fingerprint import import_fingerprint
 from .loaders import LoadedSource, LoadedTable, SourceType, load_source
+from .mapping import MappingError
 from .mapping_store import confirm_in_transaction, read_mapping, record_import_schema
-from .normalize import PaymentCandidate, deduplicate_payments, normalize_row, normalize_timestamp
+from .normalize import (
+    NormalizationError,
+    PaymentCandidate,
+    deduplicate_payments,
+    normalize_row,
+    normalize_timestamp,
+)
+from .values import total_rows
 
 
 class ImportConflict(ValueError):
@@ -69,13 +78,22 @@ def register_import(
     *,
     verified_branches: frozenset[str],
     table_name: str | None = None,
+    header_row: int | None = None,
 ) -> Registration:
     """Intake supplies the selected table's verified scope; this is not an HTTP input."""
     _writer(conn, principal)
     if not verified_branches or not verified_branches.issubset(principal.branch_ids):
         raise PermissionError("import scope unavailable")
-    source = load_source(data, source_type)
+    source = load_source(data, source_type, header_row=header_row, table_name=table_name)
     table = _table(source, table_name)
+    row_count = len(table.rows) - len(total_rows(table))
+    schema = dict(
+        file_sha256=source.sha256,
+        columns=table.columns,
+        branch_ids=sorted(verified_branches),
+        table_name=table.name,
+        header_row=table.header_row,
+    )
     key = import_fingerprint(principal.tenant_id, source.sha256, filename)
     now = utc_now().isoformat()
     conn.execute("BEGIN IMMEDIATE")
@@ -91,7 +109,7 @@ def register_import(
                 source_type,
                 filename,
                 source.sha256,
-                len(table.rows),
+                row_count,
                 principal.user_id,
                 now,
             ),
@@ -103,7 +121,8 @@ def register_import(
                      AND s.source_version=(SELECT MAX(source_version) FROM import_schemas
                                            WHERE import_id=i.import_id)
                      AND s.file_sha256=i.file_sha256 AND s.table_name IS ?
-                     AND s.branch_ids_json=? AND s.columns_json=?""",
+                     AND s.branch_ids_json=? AND s.columns_json=?
+                     AND s.header_row=?""",
                 (
                     principal.tenant_id,
                     source.sha256,
@@ -112,19 +131,34 @@ def register_import(
                     table.name,
                     canonical_json(sorted(verified_branches)),
                     canonical_json(table.columns),
+                    table.header_row,
                 ),
             ).fetchone()
             if existing is None:
+                # The uploader may still correct the sheet or header row until it is confirmed.
+                existing = conn.execute(
+                    """SELECT import_id FROM imports i
+                       WHERE tenant_id=? AND file_sha256=? AND filename=? AND source_type=?
+                         AND uploaded_by=? AND mapping_status IN ('pending','rejected')
+                         AND NOT EXISTS (SELECT 1 FROM source_records r
+                                         WHERE r.import_id=i.import_id)""",
+                    (
+                        principal.tenant_id,
+                        source.sha256,
+                        filename,
+                        source_type,
+                        principal.user_id,
+                    ),
+                ).fetchone()
+                if existing is not None:
+                    record_import_schema(conn, existing[0], **schema)
+                    conn.execute(
+                        "UPDATE imports SET row_count=? WHERE import_id=?", (row_count, existing[0])
+                    )
+            if existing is None:
                 raise ImportConflict("registered source unavailable for this scope or table")
             return Registration(existing[0], key, False)
-        record_import_schema(
-            conn,
-            import_id,
-            file_sha256=source.sha256,
-            columns=table.columns,
-            branch_ids=sorted(verified_branches),
-            table_name=table.name,
-        )
+        record_import_schema(conn, import_id, **schema)
         _advance_version(conn, now)
         return Registration(import_id, key, True)
 
@@ -234,7 +268,15 @@ def materialize_import(
 ) -> ImportResult:
     """Use the original bytes from intake. All records, links and the receipt commit together."""
     _writer(conn, principal)
-    source = load_source(data, source_type)
+    digest = hashlib.sha256(data).hexdigest()
+    # Schema rows are append-only, so the file can be parsed before taking the write lock.
+    layout = conn.execute(
+        "SELECT header_row, table_name FROM import_schemas WHERE import_id=? AND file_sha256=? "
+        "ORDER BY source_version DESC LIMIT 1",
+        (import_id, digest),
+    ).fetchone()
+    header_row, table_name = layout or (None, None)
+    source = load_source(data, source_type, header_row=header_row, table_name=table_name)
     conn.execute("BEGIN IMMEDIATE")
     with conn:
         if confirmation is not None:
@@ -247,7 +289,10 @@ def materialize_import(
                  AND s.file_sha256=?""",
             (import_id, principal.tenant_id, source_type, mapping.source_version, source.sha256),
         ).fetchone()
-        if schema is None:
+        if schema is None or (schema["header_row"], schema["table_name"]) != (
+            header_row,
+            table_name,
+        ):
             raise ImportConflict("source differs from the confirmed schema")
         table = _table(source, schema["table_name"])
         if table.name != schema["table_name"] or list(table.columns) != json.loads(
@@ -278,10 +323,21 @@ def materialize_import(
         now = utc_now().isoformat()
         payments = []
         provenance: list[RecordNode] = []
-        for row in table.rows:
-            normalized = normalize_row(
-                row.values, mapping.entity, mapping.column_mapping, known_branches=branches
-            )
+        skipped = set(mapping.value_rules.skipped_rows) if mapping.value_rules else set()
+        if not skipped <= set(total_rows(table)):
+            raise MappingError("only recognized total rows can be skipped")
+        kept = [row for row in table.rows if row.row_number not in skipped]
+        for row in kept:
+            try:
+                normalized = normalize_row(
+                    row.values,
+                    mapping.entity,
+                    mapping.column_mapping,
+                    known_branches=branches,
+                    rules=mapping.value_rules,
+                )
+            except NormalizationError as exc:
+                raise NormalizationError(exc.field, exc.code, row.row_number) from exc
             locator = SourceLocator(
                 source_id=import_id,
                 source_type=source_type,
@@ -331,9 +387,9 @@ def materialize_import(
                 import_id,
                 saved.mapping_version,
                 mapping.source_version,
-                len(table.rows),
+                len(kept),
                 len(payments),
             ),
         )
         _advance_version(conn, now)
-        return ImportResult(import_id, len(table.rows), len(payments), False)
+        return ImportResult(import_id, len(kept), len(payments), False)

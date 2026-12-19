@@ -221,5 +221,7 @@ class RunOutcome(StrictModel):
     package_hash: str | None = None
     receipt: CommitReceipt | None = None
     unresolved_goals: list[str] = Field(default_factory=list)
+    # Orders that can be settled but did not fit this plan; a following run takes them.
+    remaining_order_count: StrictInt = Field(default=0, ge=0)
     stages: list[RunStageInfo] = Field(default_factory=list)
     clarifications: list[dict[str, Any]] = Field(default_factory=list)

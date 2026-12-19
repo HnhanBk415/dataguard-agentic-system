@@ -44,6 +44,7 @@ from dataguard.simulation.adapters import (
 )
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+MAX_READ_CALLS = 45  # fewer than 2,000 orders and 2,000 payments, in pages of 100
 RUN_RESPONSES = {
     code: response for code, response in STANDARD_ERROR_RESPONSES.items() if code != 501
 }
@@ -149,6 +150,7 @@ def _prepare(
                     rules_path=settings.resolved_config_dir / "business_rules.yaml",
                 ),
                 policy_service=policy_service,
+                max_read_calls=MAX_READ_CALLS,
             )
     except LLMProviderError as exc:
         raise HTTPException(status_code=503, detail="Run planner is unavailable.") from exc
@@ -242,7 +244,7 @@ def get_run(view: RunView = Depends(run_view)) -> RunDetailResponse:
     "/{run_id}/retry",
     response_model=RetryRunResponse,
     responses=STANDARD_ERROR_RESPONSES,
-    summary="Create a new linked run from refreshed baseline after drift or eligible review",
+    summary="Create a linked run on fresh data after drift, review, or a partly finished batch",
 )
 def retry_run(
     request: Request,
@@ -262,11 +264,18 @@ def retry_run(
     )
     if not (is_requester or is_drift_approver):
         raise HTTPException(403, "Caller is not authorized to retry this run.")
-    if not view.payload or view.run.status not in (
-        RunStatus.DRIFTED,
-        RunStatus.NEEDS_REVIEW,
-        RunStatus.ROLLED_BACK,
-        RunStatus.FAILED,
+    continues = (
+        view.run.status == RunStatus.PARTIAL_COMPLETED and view.run.remaining_order_count > 0
+    )
+    if not view.payload or not (
+        continues
+        or view.run.status
+        in (
+            RunStatus.DRIFTED,
+            RunStatus.NEEDS_REVIEW,
+            RunStatus.ROLLED_BACK,
+            RunStatus.FAILED,
+        )
     ):
         raise HTTPException(409, "Run cannot be retried.")
     child = _prepare(

@@ -49,8 +49,13 @@ export interface IntakeAttachment {
   rejected_reason?: string | null;
 }
 export interface FileSummary {
+  file_id?: string;
   filename: string;
+  source_type?: string;
   sheet?: string | null;
+  /** Every readable sheet; more than one means the sender may switch. */
+  sheets?: string[];
+  header_row?: number | null;
   source_name?: string | null;
   row_count: number;
   period_start?: string | null;

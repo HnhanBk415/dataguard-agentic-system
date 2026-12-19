@@ -113,6 +113,7 @@ def upload_import(
     file: UploadFile = File(...),
     source_type: SourceTypeField = Form(...),
     table_name: str | None = Form(None),
+    header_row: int | None = Form(None, ge=1, le=1000),
     principal: Principal = Depends(require_roles(Role.ADMIN, Role.REQUESTER)),
     settings: AppSettings = Depends(get_settings),
     conn: sqlite3.Connection = Depends(_db),
@@ -121,7 +122,7 @@ def upload_import(
     limit = LoaderLimits().max_bytes
     data = file.file.read(limit + 1)
     try:
-        source = load_source(data, source_type)
+        source = load_source(data, source_type, header_row=header_row, table_name=table_name)
         table = select_table(source, table_name)
         branches = resolve_branches(conn, principal, table)
         retain_raw(raw_store_dir(settings.resolved_db_path), source.sha256, data)
@@ -133,6 +134,7 @@ def upload_import(
             source_type,
             verified_branches=branches,
             table_name=table.name,
+            header_row=table.header_row,
         )
     except PermissionError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Source is outside your scope.") from exc

@@ -111,6 +111,30 @@ export interface ImportSchemaPreviewResponse {
   sample_rows: Record<string, unknown>[];
   proposed_mapping: ColumnMappingProposal[];
   warnings: string[];
+  canonical_fields?: string[];
+  table_name?: string | null;
+  header_row?: number;
+  value_proposal?: ValueProposal | null;
+}
+
+export type AmountFormat = "plain" | "dot" | "comma";
+export type DateFormat = "iso" | "ymd" | "dmy" | "mdy";
+
+/** null = the file does not settle it; a person has to choose. */
+export interface ValueProposal {
+  amount_format: AmountFormat | null;
+  date_format: DateFormat | null;
+  status_values: Record<string, string | null>;
+  needs_default_currency: boolean;
+  total_rows: number[];
+}
+
+export interface ValueRules {
+  amount_format: AmountFormat;
+  date_format: DateFormat;
+  status_map: Record<string, string>;
+  default_currency: "VND" | null;
+  skipped_rows: number[];
 }
 
 export interface ConfirmMappingRequest {
@@ -118,6 +142,7 @@ export interface ConfirmMappingRequest {
   schema_variant: string;
   entity: "orders" | "payments" | "settlement_records";
   column_mapping: Record<string, string>;
+  value_rules?: ValueRules;
 }
 
 export interface ConfirmMappingResponse {
@@ -266,6 +291,8 @@ export interface RunDetailResponse {
   package_hash?: string | null;
   receipt?: CommitReceipt | null;
   unresolved_goals: string[];
+  /** Orders that did not fit this plan's policy limits; a following run takes them. */
+  remaining_order_count?: number;
 }
 
 export interface ApprovalDecisionRequest {
@@ -436,4 +463,41 @@ export interface RunTraceResponse {
   repairs?: RepairResult[];
   smt_results?: SmtComparisonResult[];
   violations?: Violation[];
+}
+
+/* ---------- Intake chat (/intake/sessions) ---------- */
+export interface IntakeFileLive {
+  file_id: string;
+  filename: string;
+  source_type: ImportSourceType;
+  file_sha256: string;
+  sheet?: string | null;
+  sheets?: string[];
+  header_row?: number | null;
+  source_name?: string;
+  row_count: number;
+  size_bytes?: number | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  branch_column?: string | null;
+  branch_ids?: string[];
+}
+
+export interface IntakeMessageLive {
+  message_id: string;
+  role: "user" | "assistant";
+  content: string;
+  files?: IntakeFileLive[];
+  suggested_replies?: string[];
+  created_at: string;
+}
+
+export interface IntakeSessionLive {
+  session_id: string;
+  data_status: "pending_upload" | "pending_mapping" | "confirmed";
+  source_relationship: "same_ledger" | "independent_systems" | "unknown";
+  files: IntakeFileLive[];
+  messages: IntakeMessageLive[];
+  draft: { query: string; branch_ids: string[]; date_start?: string | null; date_end?: string | null; status: "waiting_for_data" | "ready_for_run" };
+  import_ids: string[];
 }

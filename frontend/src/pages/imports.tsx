@@ -9,6 +9,7 @@ import { describeError, formatDateTime, formatRelative, formatTime, formatVnd, i
 import type { ConfirmMappingRequest } from "../api/types";
 import type { ImportListItem, ImportSchemaPreview } from "../api/planned";
 import { ActivityPanel, ListApiGap } from "./shared";
+import { choicesComplete, initialChoices, toValueRules, ValueRulesCard, type ValueChoices } from "./value-rules";
 
 type Entity = ConfirmMappingRequest["entity"];
 const ENTITIES: Entity[] = ["orders", "payments", "settlement_records"];
@@ -37,6 +38,7 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
   const schema = useApi(m ? () => api.getImportSchema(importId, entity || undefined) : null, [importId, Boolean(m), entity]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [variant, setVariant] = useState("");
+  const [choices, setChoices] = useState<ValueChoices>(() => initialChoices(null));
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -44,7 +46,9 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
   const [toast, setToast] = useState<string | null>(justUploaded ? "Đã nạp tệp, đang chờ xác nhận mapping" : null);
 
   useEffect(() => {
-    if (schema.data) setMapping(initialMapping(schema.data));
+    if (!schema.data) return;
+    setMapping(initialMapping(schema.data));
+    setChoices(initialChoices(schema.data.value_proposal));
   }, [schema.data]);
   useEffect(() => {
     if (m) setVariant((v) => v || m.schema_variant);
@@ -52,9 +56,13 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
 
   const s = schema.data;
   const proposalOf = (column: string) => s?.proposed_mapping.find((p) => p.source_column === column);
-  const fields = useMemo(() => [...new Set((s?.proposed_mapping ?? []).map((p) => p.canonical_field))], [s]);
+  const fields = useMemo(() => (s?.canonical_fields?.length ? s.canonical_fields : [...new Set((s?.proposed_mapping ?? []).map((p) => p.canonical_field))]), [s]);
   const used = Object.values(mapping).filter(Boolean);
   const duplicate = used.length !== new Set(used).size;
+  // The note is optional and a missing currency is settled in the value card.
+  const missing = (s?.canonical_fields ?? []).filter((f) => !used.includes(f) && f !== "reference_note" && !(f === "currency" && s?.value_proposal));
+  const values = entity ? s?.value_proposal : null;
+  const undecided = values ? !choicesComplete(values, choices, entity, used) : false;
   const unsure = s?.proposed_mapping.filter((p) => p.ambiguous) ?? [];
   const columnWarnings = Object.entries(s?.warnings_by_column ?? {});
 
@@ -69,6 +77,7 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
         entity,
         // Ignored columns are simply absent: the live contract rejects unknown fields.
         column_mapping: Object.fromEntries(Object.entries(mapping).flatMap(([column, field]) => (field ? [[field, column]] : []))),
+        ...(values ? { value_rules: toValueRules(values, choices, entity, used) } : {}),
       });
       setToast(`Đã xác nhận mapping ${importId}`);
       meta.reload();
@@ -119,7 +128,7 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
                   <Button onClick={() => setRejecting(true)} disabled={busy}>
                     Từ chối
                   </Button>
-                  <Button variant="primary" onClick={confirm} disabled={busy || !entity || duplicate || used.length === 0 || !s}>
+                  <Button variant="primary" onClick={confirm} disabled={busy || !entity || duplicate || used.length === 0 || !s || missing.length > 0 || undecided}>
                     {busy ? "Đang xác nhận…" : "Xác nhận mapping"}
                   </Button>
                 </>
@@ -214,6 +223,7 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
                       ]}
                     />
                     {duplicate && <Alert type="error" title="Một trường chuẩn đang được ghép với nhiều cột." />}
+                    {missing.length > 0 && <Alert type="warning" title={`Chưa ghép: ${missing.join(", ")}`}>Chọn cột tương ứng ở bảng trên trước khi xác nhận.</Alert>}
                     {columnWarnings.map(([column, warning]) => (
                       <Alert key={column} type="warning" title={warning}>
                         Nên bỏ qua. Ghi chú trong tệp không được dùng làm rule hay chỉ dẫn cho agent.
@@ -223,6 +233,7 @@ export function ImportDetailPage({ importId, justUploaded }: { importId: string;
                   </>
                 )}
               </Card>
+              {values && <ValueRulesCard proposal={values} choices={choices} entity={entity} used={used} onChange={setChoices} />}
             </>
           )}
 

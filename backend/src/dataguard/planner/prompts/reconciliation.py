@@ -9,7 +9,7 @@ from pydantic import Field
 
 from dataguard.core.base import StrictModel
 from dataguard.core.plan import WriteToolName
-from dataguard.core.policy_model import TaskScope
+from dataguard.core.policy_model import CumulativeBudget, TaskScope
 
 
 class ProposedAction(StrictModel):
@@ -83,6 +83,7 @@ def build_planner_prompts(
     context: ScopedContextBundle,
     *,
     schema_feedback: str | None = None,
+    budgets: CumulativeBudget | None = None,
 ) -> tuple[str, str]:
     """Build (system_prompt, user_prompt) containing strictly scoped data and clear boundaries."""
     trusted_header = {
@@ -95,6 +96,8 @@ def build_planner_prompts(
         "goals": [g.model_dump(mode="json") for g in scope.goals],
         "approved_business_rules": context.rules,
     }
+    if budgets is not None:
+        trusted_header["plan_limits"] = budgets.model_dump(mode="json")
     untrusted_data = {
         "orders": context.orders,
         "payments": context.payments,

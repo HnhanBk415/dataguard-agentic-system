@@ -663,7 +663,8 @@ class CommitController:
 
             target_status = (
                 RunStatus.PARTIAL_COMPLETED
-                if scope.allow_partial_completion and outcome.unresolved_goals
+                if (scope.allow_partial_completion and outcome.unresolved_goals)
+                or outcome.remaining_order_count
                 else RunStatus.COMMITTED
             )
             assert is_valid_run_transition(RunStatus.APPROVED, target_status)

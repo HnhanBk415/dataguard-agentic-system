@@ -31,6 +31,7 @@ def record_import_schema(
     columns: Sequence[str],
     branch_ids: Sequence[str],
     table_name: str | None = None,
+    header_row: int = 1,
 ) -> int:
     """Called inside the trusted intake transaction. Unresolved scope must be passed as []."""
     if not conn.in_transaction:
@@ -64,13 +65,16 @@ def record_import_schema(
         table_name,
         canonical_json(list(columns)),
         canonical_json(sorted(set(branch_ids))),
+        header_row,
     )
-    keys = ("file_sha256", "table_name", "columns_json", "branch_ids_json")
+    keys = ("file_sha256", "table_name", "columns_json", "branch_ids_json", "header_row")
     if latest and tuple(latest[k] for k in keys) == metadata:
         return latest["source_version"]
     version = latest["source_version"] + 1 if latest else 1
     conn.execute(
-        "INSERT INTO import_schemas VALUES (?, ?, ?, ?, ?, ?)", (import_id, version, *metadata)
+        "INSERT INTO import_schemas (import_id,source_version,file_sha256,table_name,columns_json,"
+        "branch_ids_json,header_row) VALUES (?,?,?,?,?,?,?)",
+        (import_id, version, *metadata),
     )
     if latest:
         conn.execute("UPDATE imports SET mapping_status='pending' WHERE import_id=?", (import_id,))
@@ -152,8 +156,16 @@ def confirm_in_transaction(
         raise PermissionError("import unavailable")
     if source["source_version"] != request.source_version:
         raise MappingError("stale source version")
-    validate_mapping(json.loads(source["columns_json"]), request.entity, request.column_mapping)
-    payload = canonical_json(request)
+    rules = request.value_rules
+    validate_mapping(
+        json.loads(source["columns_json"]),
+        request.entity,
+        request.column_mapping,
+        default_currency=bool(rules and rules.default_currency),
+    )
+    # Left out when unused, so mappings confirmed before value rules existed stay identical.
+    unused = {"value_rules"} if rules is None else set()
+    payload = canonical_json(request.model_dump(mode="json", exclude=unused))
     latest = conn.execute(
         "SELECT * FROM mapping_versions WHERE import_id=? ORDER BY version DESC LIMIT 1",
         (import_id,),

@@ -84,6 +84,8 @@ class PlannerAgent:
         return PlannerResult(
             status=status,
             context_bundle=final_state.get("context_bundle"),
+            overview=final_state.get("overview"),
+            remaining_order_ids=final_state.get("remaining_order_ids", []),
             intent=final_state.get("intent"),
             scope=final_state.get("scope"),
             plan=final_state.get("plan"),

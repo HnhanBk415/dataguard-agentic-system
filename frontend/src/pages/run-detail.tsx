@@ -321,7 +321,7 @@ function CommittedBody({ run: r }: { run: RunDetail }) {
     <>
       {r.status === "PARTIAL_COMPLETED" && (
         <Alert type="warning" title="Hoàn tất một phần">
-          Phần chưa đủ điều kiện được để lại trong báo cáo.
+          {r.remaining_order_count ? `Còn ${r.remaining_order_count} đơn chưa xử lý vì mỗi run chỉ ghi được một số lượng giới hạn. Người tạo run bấm Làm tiếp để xử lý phần sau.` : "Phần chưa đủ điều kiện được để lại trong báo cáo."}
         </Alert>
       )}
       <div className="grid-3">
@@ -404,6 +404,19 @@ function SafeStopBody({ run: r }: { run: RunDetail }) {
 }
 
 function NeedsReviewBody({ run: r }: { run: RunDetail }) {
+  // The planner finished but could not settle everything: the request was clear, the findings need a person.
+  if (!r.clarifications?.length && (r.cases.length > 0 || r.violations.length > 0)) {
+    return (
+      <>
+        <Alert type="warning" title="Cần người xem lại">
+          {r.violations.length > 0 ? "Không có kế hoạch hợp lệ để duyệt. " : ""}
+          {r.cases.length > 0 ? `Còn ${r.cases.length} case chưa được xử lý. ` : ""}
+          Hệ thống không ghi gì.
+        </Alert>
+        <DetailTabs run={r} />
+      </>
+    );
+  }
   return (
     <>
       <Alert type="warning" title="Yêu cầu chưa đủ rõ để lập kế hoạch">
@@ -425,7 +438,7 @@ function NeedsReviewBody({ run: r }: { run: RunDetail }) {
 
 const OTHER_ALERT: Partial<Record<RunDetail["status"], ReactNode>> = {
   PREPARING: <Alert title="Run đang được chuẩn bị">Chưa thể duyệt hay ghi sổ.</Alert>,
-  NOTHING_TO_DO: <Alert title="Không cần thay đổi">Dữ liệu đã khớp, không có gì để ghi.</Alert>,
+  NOTHING_TO_DO: <Alert title="Không cần thay đổi">Không có thay đổi nào cần ghi trong phạm vi này.</Alert>,
   REJECTED: (
     <Alert type="error" title="Run bị từ chối">
       Người duyệt đã từ chối gói này. Lý do nằm trong nhật ký kiểm toán.
@@ -555,6 +568,7 @@ export function RunDetailPage({ runId, approvalStage = false }: { runId: string;
           {label}
         </Button>
       );
+    const continues = r.status === "PARTIAL_COMPLETED" && Boolean(r.remaining_order_count) && can("requester") && r.created_by === user?.user_id;
     switch (r.status) {
       case "AWAITING_APPROVAL":
         if (!approver) return approvalStage ? casesButton : [processButton, casesButton].map((b, i) => <span key={i}>{b}</span>);
@@ -582,9 +596,14 @@ export function RunDetailPage({ runId, approvalStage = false }: { runId: string;
         return (
           <>
             <Button onClick={() => navigate(runPath(r.run_id, "/audit"))}>Nhật ký kiểm toán</Button>
-            <Button variant="primary" onClick={() => navigate(runPath(r.run_id, "/report"))}>
+            <Button variant={continues ? "outline" : "primary"} onClick={() => navigate(runPath(r.run_id, "/report"))}>
               Xem báo cáo
             </Button>
+            {continues && (
+              <Button variant="primary" onClick={retry} disabled={busy}>
+                {busy ? "Đang tạo run…" : `Làm tiếp ${r.remaining_order_count} đơn`}
+              </Button>
+            )}
           </>
         );
       case "DRIFTED":
@@ -601,7 +620,7 @@ export function RunDetailPage({ runId, approvalStage = false }: { runId: string;
           </>
         );
       case "NEEDS_REVIEW":
-        return newRun("Sửa yêu cầu");
+        return r.clarifications?.length || !r.cases.length ? newRun("Sửa yêu cầu") : casesButton;
       default:
         return casesButton;
     }
@@ -659,6 +678,9 @@ export function RunDetailPage({ runId, approvalStage = false }: { runId: string;
           />
           {asPipeline ? <Pipeline stages={pipelineOf(r)} current="approval" /> : r.status !== "NEEDS_REVIEW" && <Steps items={stepsFor(r, approver)} />}
           {error !== null && <ErrorAlert error={error} />}
+          {(r.status === "AWAITING_APPROVAL" || r.status === "APPROVED") && Boolean(r.remaining_order_count) && (
+            <Alert title={`Run này là một phần, còn ${r.remaining_order_count} đơn cho run sau`}>Quy định chỉ cho ghi một số thay đổi nhất định mỗi lần, nên phần còn lại được làm tiếp sau khi ghi sổ phần này.</Alert>
+          )}
           {body(r)}
         </>
       )}

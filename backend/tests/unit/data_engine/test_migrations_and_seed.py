@@ -24,12 +24,13 @@ def test_domain_migrations_idempotent_and_fk_enforced(tmp_path: Path) -> None:
             "domain/0002_import_schemas.sql",
             "domain/0003_import_receipts.sql",
             "domain/0004_duplicate_flags.sql",
+            "domain/0005_import_header_row.sql",
             "workflow/0001_initial_workflow.sql",
             "workflow/0002_run_inspection.sql",
             "workflow/0003_intake_and_invitations.sql",
         ]
         assert apply_migrations(conn) == []
-        assert len(list_applied_migrations(conn)) == 7
+        assert len(list_applied_migrations(conn)) == 8
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         conn.close()

@@ -37,7 +37,7 @@ def test_health_endpoint_ready_with_seeded_db_and_no_secrets(tmp_path: Path) -> 
     assert body["db_reachable"] is True
     assert body["schema_version"] == "domain-0001"
     assert "domain/0001_initial_domain.sql" in body["applied_migrations"]
-    assert len(body["endpoints"]) == 36
+    assert len(body["endpoints"]) == 38
     assert {e["path"] for e in body["endpoints"]} == {
         f"{method.upper()} {path}"
         for path, methods in client.app.openapi()["paths"].items()

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { AppShell } from "../layout/AppShell";
-import { Alert, ApiGapTag, Button, Card, Descriptions, ErrorAlert, Field, Input, Loading, PageHeader, PanelSection, Tag } from "../components/ui";
+import { Alert, ApiGapTag, Button, Card, Descriptions, ErrorAlert, Field, Input, Loading, PageHeader, PanelSection, Select, Tag } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { api } from "../app/api";
+import { dataErrorText } from "../app/dataErrors";
 import { saveDraft } from "../app/draft";
 import { describeError, formatDate, formatRelative, isNotImplemented, newIdempotencyKey } from "../app/format";
 import { Link, navigate } from "../app/router";
@@ -45,6 +46,7 @@ function FileFacts({ file }: { file: FileSummary }) {
         items={[
           ["Tệp", file.filename],
           ["Sheet", file.sheet ?? "—"],
+          ["Dòng tên cột", file.header_row ? String(file.header_row) : "—"],
           ["Số dòng", file.row_count.toLocaleString("vi-VN")],
         ]}
       />
@@ -62,7 +64,7 @@ function FileFacts({ file }: { file: FileSummary }) {
 /** Import errors in the words of UC-03; the generic 409 text talks about stale data, not duplicate files. */
 function describeImportError(err: unknown): { title: string; detail?: string } {
   if (!(err instanceof DataGuardApiError)) return describeError(err);
-  const message = err.message.replace(/\.$/, "");
+  const message = dataErrorText(err.message).replace(/\.$/, "");
   switch (err.status) {
     case 403:
       return { title: "Tệp có chi nhánh ngoài quyền của bạn", detail: `${message}. Tệp không được lưu.` };
@@ -85,7 +87,7 @@ function UserTurn({ text, attachments }: { text: string; attachments: IntakeAtta
           key={a.filename}
           name={a.filename}
           rejected={Boolean(a.rejected_reason)}
-          detail={a.rejected_reason ?? [formatSize(a.size_bytes), a.sheet_count ? `${a.sheet_count} sheet` : ""].filter(Boolean).join(" · ")}
+          detail={a.rejected_reason ?? [a.size_bytes ? formatSize(a.size_bytes) : "", a.sheet_count ? `${a.sheet_count} sheet` : ""].filter(Boolean).join(" · ")}
         />
       ))}
       {text && <div className="chat__bubble">{text}</div>}
@@ -97,7 +99,7 @@ function UserTurn({ text, attachments }: { text: string; attachments: IntakeAtta
  * Figma component ChatMessage. All text is rendered as plain text.
  * Suggested answers are shortcuts for the newest question only; older ones just show what was picked.
  */
-function AgentTurn({ message, split, canSuggest, onSuggest }: { message: IntakeMessage; split: IntakeSession | null; canSuggest: boolean; onSuggest: (optionId: string, label: string) => void }) {
+function AgentTurn({ message, split, canSuggest, onSuggest, onSession }: { message: IntakeMessage; split: IntakeSession | null; canSuggest: boolean; onSuggest: (optionId: string, label: string) => void; onSession: (next: IntakeSession) => void }) {
   const q = message.question;
   const options = q?.options.filter((o) => canSuggest || o.option_id === q.selected_option_id) ?? [];
   const text = [message.text, q?.text].filter(Boolean).join("\n");
@@ -122,14 +124,69 @@ function AgentTurn({ message, split, canSuggest, onSuggest }: { message: IntakeM
               ))}
             </div>
           )}
-          {split && <SplitCards session={split} />}
+          {split && <SplitCards session={split} onSession={onSession} />}
         </div>
       )}
     </div>
   );
 }
 
-function SplitCards({ session }: { session: IntakeSession }) {
+/** The sheet and header row were recognized automatically; the sender can correct both before submitting. */
+function FileSource({ sessionId, file, onSession }: { sessionId: string; file: FileSummary; onSession: (next: IntakeSession) => void }) {
+  const [row, setRow] = useState(String(file.header_row ?? 1));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => setRow(String(file.header_row ?? 1)), [file.header_row, file.sheet]);
+  async function change(next: { sheet?: string; header_row?: number }) {
+    setBusy(true);
+    setError(null);
+    try {
+      onSession(await api.updateIntakeFile(sessionId, file.file_id!, next));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const info = error === null ? null : describeImportError(error);
+  const wanted = Number(row);
+  return (
+    <>
+      <div className="grid-2">
+        {(file.sheets?.length ?? 0) > 1 && (
+          <Field label="Sheet">
+            {(id) => (
+              <Select id={id} aria-label={`Sheet của ${file.filename}`} value={file.sheet ?? ""} disabled={busy} onChange={(e) => void change({ sheet: e.target.value })}>
+                {file.sheets!.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
+        <Field label="Dòng tên cột">
+          {(id) => (
+            <span className="row gap-8">
+              <Input id={id} aria-label={`Dòng tên cột của ${file.filename}`} type="number" min={1} max={1000} value={row} disabled={busy} onChange={(e) => setRow(e.target.value)} />
+              {wanted !== file.header_row && Number.isInteger(wanted) && wanted > 0 && (
+                <Button disabled={busy} onClick={() => void change({ header_row: wanted })}>
+                  Đổi
+                </Button>
+              )}
+            </span>
+          )}
+        </Field>
+      </div>
+      {info && (
+        <Alert type="error" title={info.title}>
+          {info.detail} Vẫn dùng lựa chọn cũ.
+        </Alert>
+      )}
+    </>
+  );
+}
+
+function SplitCards({ session, onSession }: { session: IntakeSession; onSession: (next: IntakeSession) => void }) {
   const { user } = useSession();
   const imported = session.data_status === "imported";
   const draft = session.draft;
@@ -147,9 +204,12 @@ function SplitCards({ session }: { session: IntakeSession }) {
           <Tag color={imported ? "success" : "warning"}>{imported ? "Đã nạp" : "Chờ nạp"}</Tag>
         </div>
         {session.files.map((f) => (
-          <p key={f.filename}>
-            {f.filename} · {f.row_count.toLocaleString("vi-VN")} dòng
-          </p>
+          <div key={f.file_id ?? f.filename}>
+            <p>
+              {f.filename} · {f.row_count.toLocaleString("vi-VN")} dòng
+            </p>
+            {!imported && f.file_id && f.source_type !== "sqlite" && <FileSource sessionId={session.session_id} file={f} onSession={onSession} />}
+          </div>
         ))}
         <p className="t-small c-3">Nạp tệp, admin xác nhận mapping, rồi đối soát với các nguồn đã nạp.</p>
       </section>
@@ -401,7 +461,8 @@ export function UploadPage({ sessionId }: { sessionId: string | null }) {
   const needTable = direct ? files.filter((f) => sourceTypeOf(f.name) !== "csv") : [];
   const lastSplit = messages.reduce((found, m, i) => (m.shows_split ? i : found), -1);
   const submitInfo = submitError === null ? null : describeImportError(submitError);
-  const sendInfo = sendError === null ? null : describeError(sendError);
+  // Only a message with files can be refused for its data; the import wording names the actual cause.
+  const sendInfo = sendError === null ? null : unsent.current?.message.files.length ? describeImportError(sendError) : describeError(sendError);
   const chats = history.data?.items ?? [];
   return (
     <AppShell
@@ -489,6 +550,7 @@ export function UploadPage({ sessionId }: { sessionId: string | null }) {
                   // The cards show the live summary, so only the newest recap carries them.
                   split={i === lastSplit ? session : null}
                   canSuggest={i === messages.length - 1 && !busy}
+                  onSession={setSession}
                   onSuggest={(optionId, label) => void send({ text: label, files: [], optionId })}
                 />
               ),

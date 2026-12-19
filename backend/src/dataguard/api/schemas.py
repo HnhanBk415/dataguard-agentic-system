@@ -19,6 +19,7 @@ from dataguard.core.execution import (
 )
 from dataguard.core.policy_model import Role, SmtComparisonResult
 from dataguard.core.simulation import DiffType, RowChange
+from dataguard.core.values import ValueProposal, ValueRules
 from dataguard.core.violation import Violation
 
 
@@ -118,6 +119,10 @@ class ImportSchemaPreviewResponse(StrictModel):
     proposed_mapping: list[ColumnMappingProposal]
     warnings: list[str] = Field(default_factory=list)
     warnings_by_column: dict[str, list[str]] = Field(default_factory=dict)
+    canonical_fields: list[str] = Field(default_factory=list)
+    table_name: str | None = None
+    header_row: StrictInt = Field(default=1, ge=1)
+    value_proposal: ValueProposal | None = None
 
 
 class ConfirmMappingRequest(StrictModel):
@@ -126,6 +131,7 @@ class ConfirmMappingRequest(StrictModel):
     entity: Literal["orders", "payments", "settlement_records"]
     column_mapping: dict[str, str] = Field(min_length=1)
     ignored_columns: list[str] = Field(default_factory=list)
+    value_rules: ValueRules | None = None
 
 
 class RejectMappingRequest(StrictModel):

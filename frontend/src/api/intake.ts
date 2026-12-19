@@ -1,57 +1,50 @@
-import type { DraftRequest, FileSummary, IntakeSession, SourceRelationship } from "./planned";
+import type { FileSummary, IntakeMessage, IntakeSession, SourceRelationship } from "./planned";
+import type { IntakeFileLive, IntakeSessionLive } from "./types";
 
-// Fields consumed from core/intake.py. File summaries do not carry branch IDs.
-type ApiFile = Omit<FileSummary, "branch_ids">;
-interface ApiSession {
-  session_id: string;
-  data_status: "pending_upload" | "pending_mapping" | "confirmed";
-  source_relationship: "unknown" | "same_ledger" | "independent_systems";
-  files: ApiFile[];
-  import_ids: string[];
-  draft: Omit<DraftRequest, "status"> & { status: "waiting_for_data" | "ready_for_run" };
-  messages: {
-    message_id: string;
-    role: "user" | "assistant";
-    content: string;
-    files: ApiFile[];
-    suggested_replies: string[];
-  }[];
-}
-
-const relationships: Record<ApiSession["source_relationship"], SourceRelationship> = {
-  unknown: "UNSURE",
+const RELATIONSHIP: Record<IntakeSessionLive["source_relationship"], SourceRelationship> = {
   same_ledger: "SAME_LEDGER",
   independent_systems: "INDEPENDENT_SYSTEMS",
+  unknown: "UNSURE",
 };
 
-function summarize(file: ApiFile): FileSummary {
-  return { ...file, branch_ids: [] };
-}
+const toFile = (f: IntakeFileLive): FileSummary => ({ ...f, source_name: f.source_name || null, branch_ids: f.branch_ids ?? [] });
 
-export function toIntakeSession(raw: ApiSession): IntakeSession {
-  const imported = raw.data_status !== "pending_upload" || raw.import_ids.length > 0;
-  const ready = raw.files.length > 0 && raw.source_relationship !== "unknown" && !!raw.draft.query.trim();
-  return {
-    session_id: raw.session_id,
-    files: raw.files.map(summarize),
-    import_ids: raw.import_ids,
-    source_relationship: relationships[raw.source_relationship],
-    data_status: imported ? "imported" : ready ? "ready_to_import" : "empty",
-    draft: { ...raw.draft, status: raw.draft.status === "ready_for_run" ? "ready" : "waiting_for_data" },
-    messages: raw.messages.map((m, index) => ({
+/** Live /intake/sessions payload → the shape the chat screens (and the MOCK API) use. */
+export function toIntakeSession(live: IntakeSessionLive): IntakeSession {
+  const imported = live.data_status !== "pending_upload";
+  const query = live.draft.query.trim();
+  // Ask where the files come from before importing. "Chưa chắc" is an answer too, although the relationship stays unknown.
+  const answered = live.source_relationship !== "unknown" || live.messages.some((m, i) => m.role === "user" && live.messages[i - 1]?.suggested_replies?.includes(m.content));
+  const lastReply = live.messages.reduce((found, m, i) => (m.role === "assistant" ? i : found), -1);
+  const messages = live.messages.map((m, i): IntakeMessage => {
+    if (m.role === "user") {
+      return {
+        message_id: m.message_id,
+        author: "user",
+        text: m.content,
+        attachments: (m.files ?? []).map((f) => ({ filename: f.filename, size_bytes: f.size_bytes ?? 0 })),
+      };
+    }
+    const options = (m.suggested_replies ?? []).map((label) => ({ option_id: label, label }));
+    const answer = live.messages[i + 1]?.content;
+    return {
       message_id: m.message_id,
-      author: m.role === "user" ? "user" : "agent",
+      author: "agent",
       text: m.content,
-      // The API repeats the same summaries on both turns.
-      files: m.role === "assistant" ? m.files.map(summarize) : [],
-      question: m.suggested_replies.length ? {
-        question_id: m.message_id,
-        text: "",
-        options: m.suggested_replies.map(label => ({ option_id: label, label })),
-      } : null,
-      shows_split: (ready || imported) && index === raw.messages.length - 1 && m.role === "assistant",
-    })),
+      files: (m.files ?? []).map(toFile),
+      // The reply text already contains the question; a suggestion is sent back as plain text.
+      question: options.length ? { question_id: m.message_id, text: "", options, selected_option_id: options.find((o) => o.label === answer)?.option_id ?? null } : null,
+      shows_split: i === lastReply && live.files.length > 0,
+    };
+  });
+  return {
+    session_id: live.session_id,
+    messages,
+    files: live.files.map(toFile),
+    data_status: imported ? "imported" : live.files.length && answered ? "ready_to_import" : "empty",
+    // "Tạo run" itself warns when an import still waits for the admin.
+    draft: query ? { ...live.draft, query, status: imported ? "ready" : "waiting_for_data" } : null,
+    source_relationship: RELATIONSHIP[live.source_relationship],
+    import_ids: live.import_ids,
   };
 }
-
-export type { ApiSession };

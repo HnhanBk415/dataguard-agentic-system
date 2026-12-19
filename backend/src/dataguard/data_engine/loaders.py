@@ -12,6 +12,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import sqlite3
 import unicodedata
 import zipfile
@@ -27,6 +28,8 @@ SourceType = Literal["csv", "xlsx", "sqlite"]
 _XLSX_MAGIC = b"PK\x03\x04"
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _DELIMITERS = (",", ";", "\t", "|")
+_HEADER_SCAN = 30  # rows searched for column names
+_NOT_A_NAME = re.compile(r"[\d\s.,:/+\-T%đĐ₫]+")
 
 
 class LoadErrorCode(StrEnum):
@@ -79,6 +82,7 @@ class LoadedTable:
     rows: tuple[RawRow, ...]
     skipped_blank_rows: tuple[int, ...] = ()
     dropped_columns: int = 0  # columns empty in the header and every row
+    header_row: int = 1
 
 
 @dataclass(frozen=True)
@@ -121,11 +125,13 @@ def load_source(
     data: bytes,
     source_type: SourceType,
     *,
-    header_row: int = 1,
+    header_row: int | None = None,
+    table_name: str | None = None,
     delimiter: str | None = None,
     limits: LoaderLimits = LoaderLimits(),
 ) -> LoadedSource:
-    """Load uploaded bytes. `header_row` skips title rows above the header (CSV/XLSX)."""
+    """Load uploaded bytes. Without `header_row`, title rows above the column names (CSV/XLSX)
+    are recognized and skipped. `table_name` reads only that sheet or table."""
     if len(data) > limits.max_bytes:
         raise SourceLoadError(LoadErrorCode.FILE_TOO_LARGE, f"limit is {limits.max_bytes} bytes")
     if not data.strip():
@@ -140,9 +146,9 @@ def load_source(
         )
     notes: list[str] = []
     if source_type == "xlsx":
-        tables = _load_xlsx(data, header_row, limits, notes)
+        tables = _load_xlsx(data, header_row, table_name, limits, notes)
     else:
-        tables = _load_sqlite(data, header_row, limits)
+        tables = _load_sqlite(data, table_name, limits)
     if not tables:
         raise SourceLoadError(LoadErrorCode.EMPTY_SOURCE, "no table with a header row")
     if sum(len(t.rows) for t in tables) > limits.max_rows:
@@ -197,23 +203,73 @@ def _decode(data: bytes) -> tuple[str, str]:
 
 
 def _load_csv(
-    text: str, header_row: int, delimiter: str | None, limits: LoaderLimits
+    text: str, header_row: int | None, delimiter: str | None, limits: LoaderLimits
 ) -> tuple[LoadedTable, str]:
     lines = text.splitlines()
-    header_line = lines[header_row - 1] if len(lines) >= header_row else ""
+    wanted = header_row or 1
+    header_line = lines[wanted - 1] if len(lines) >= wanted else ""
     sep = delimiter or max(_DELIMITERS, key=lambda d: (header_line.count(d), d == ","))
+    grid = _csv_grid(text, sep, limits)
+    if header_row is None:
+        found = _find_header(grid)
+        # A title line says nothing about the delimiter: try the others on the whole file.
+        for other in () if found or delimiter else _DELIMITERS:
+            try:
+                candidate = _csv_grid(text, other, limits)
+            except SourceLoadError:
+                continue
+            found = _find_header(candidate)
+            if found:
+                sep, grid = other, candidate
+                break
+        wanted = found or 1
+    return _build_table(None, grid, wanted, limits, check_width=True), sep
+
+
+def _csv_grid(text: str, sep: str, limits: LoaderLimits) -> list[list[str]]:
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=sep, strict=True)
     grid: list[list[str]] = []
     try:
         for cells in reader:
-            if len(grid) > limits.max_rows + header_row:
+            if len(grid) > limits.max_rows + _HEADER_SCAN:
                 raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, f"limit is {limits.max_rows}")
             grid.append(cells)
     except csv.Error as exc:
         raise SourceLoadError(
             LoadErrorCode.MALFORMED, "invalid csv quoting", row=reader.line_num
         ) from exc
-    return _build_table(None, grid, header_row, limits, check_width=True), sep
+    return grid
+
+
+def _find_header(grid: list[list[str]]) -> int | None:
+    """1-based row of the column names, or None when no row clearly is one.
+
+    Row 1 wins whenever it names every used column. A later row must also look like names,
+    not data, and have only short title lines above it.
+    """
+    below: set[int] = set()
+    used = [{i for i, cell in enumerate(row) if cell.strip()} for row in grid[:_HEADER_SCAN]]
+    for row in grid[_HEADER_SCAN:]:
+        below.update(i for i, cell in enumerate(row) if cell.strip())
+    complete = []
+    for filled in reversed(used):
+        complete.append(len(filled) >= 2 and below <= filled)
+        below |= filled
+    complete.reverse()
+    for n, (row, filled) in enumerate(zip(grid, used, strict=False)):
+        if not complete[n]:
+            continue
+        if n == 0:
+            return 1
+        names = [row[i].strip() for i in filled]
+        if (
+            n + 1 < len(grid)
+            and len(set(names)) == len(names)
+            and not any(_NOT_A_NAME.fullmatch(name) for name in names)
+            and all(len(title) <= 1 or 2 * len(title) < len(filled) for title in used[:n])
+        ):
+            return n + 1
+    return None
 
 
 def _check_zip(data: bytes, limits: LoaderLimits) -> None:
@@ -234,7 +290,11 @@ def _check_zip(data: bytes, limits: LoaderLimits) -> None:
 
 
 def _load_xlsx(
-    data: bytes, header_row: int, limits: LoaderLimits, notes: list[str]
+    data: bytes,
+    header_row: int | None,
+    table_name: str | None,
+    limits: LoaderLimits,
+    notes: list[str],
 ) -> tuple[LoadedTable, ...]:
     from openpyxl import load_workbook  # heavy import, only when an xlsx arrives
 
@@ -245,11 +305,14 @@ def _load_xlsx(
     except (zipfile.BadZipFile, KeyError, OSError, ValueError) as exc:
         raise SourceLoadError(LoadErrorCode.MALFORMED, "unreadable xlsx workbook") from exc
     tables = []
+    unreadable: SourceLoadError | None = None
     for sheet, source in zip(book.worksheets, formulas.worksheets, strict=True):
+        if table_name is not None and sheet.title != table_name:
+            continue
         where = f"sheet {sheet.title!r}"
         if sheet.max_column > limits.max_columns:
             raise SourceLoadError(LoadErrorCode.TOO_MANY_COLUMNS, "too wide", table=sheet.title)
-        if sheet.max_row > limits.max_rows + header_row:
+        if sheet.max_row > limits.max_rows + _HEADER_SCAN:
             raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, "too long", table=sheet.title)
         grid, uncached = [], 0
         rows = zip(
@@ -263,6 +326,19 @@ def _load_xlsx(
             )
         if not any(any(c.strip() for c in r) for r in grid):  # skip fully empty sheets
             continue
+        try:
+            header = header_row or _find_header(grid) or 1
+            table = _build_table(sheet.title, grid, header, limits, check_width=False)
+        except SourceLoadError as exc:
+            # A notes or chart sheet must not hide the data sheet next to it.
+            if header_row is not None or exc.code not in (
+                LoadErrorCode.MISSING_HEADER,
+                LoadErrorCode.DUPLICATE_HEADER,
+            ):
+                raise
+            unreadable = unreadable or exc
+            notes.append(f"{where} skipped: no usable row of column names")
+            continue
         if sheet.sheet_state != "visible":
             notes.append(f"{where} is hidden; it was still read")
         if sheet.merged_cells.ranges:
@@ -270,11 +346,15 @@ def _load_xlsx(
             notes.append(f"{where}: {count} merged range(s); only the first cell keeps a value")
         if uncached:
             notes.append(f"{where}: {uncached} formula cell(s) without a saved value read as blank")
-        tables.append(_build_table(sheet.title, grid, header_row, limits, check_width=False))
+        tables.append(table)
+    if not tables and unreadable is not None:
+        raise unreadable
     return tuple(tables)
 
 
-def _load_sqlite(data: bytes, _header_row: int, limits: LoaderLimits) -> tuple[LoadedTable, ...]:
+def _load_sqlite(
+    data: bytes, table_name: str | None, limits: LoaderLimits
+) -> tuple[LoadedTable, ...]:
     tables = []
     with closing(sqlite3.connect(":memory:")) as conn:
         try:
@@ -282,6 +362,8 @@ def _load_sqlite(data: bytes, _header_row: int, limits: LoaderLimits) -> tuple[L
             conn.execute("PRAGMA query_only = ON")
             conn.execute("PRAGMA trusted_schema = OFF")
             for name, without_rowid in _sqlite_tables(conn):
+                if table_name is not None and name != table_name:
+                    continue
                 quoted = _quote(name)
                 if without_rowid:  # no rowid: key and order rows by the declared primary key
                     key = [_quote(c) for c in _primary_key(conn, quoted)]
@@ -333,7 +415,11 @@ def _cell_text(value: Any, table: str | None, row: int) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float):
-        return str(int(value)) if value.is_integer() else repr(value)
+        if value.is_integer():
+            return str(int(value))
+        text = repr(value)
+        # 1.234 is a fraction here; a fourth decimal keeps it from reading as 1.234 (= 1234) VND.
+        return f"{text}0" if re.fullmatch(r"-?\d+\.\d{3}", text) else text
     if isinstance(value, (datetime, date, time)):
         return value.isoformat()
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -394,4 +480,4 @@ def _build_table(
         rows.append(RawRow(number, dict(zip(columns, picked, strict=True))))
     if len(rows) > limits.max_rows:
         raise SourceLoadError(LoadErrorCode.TOO_MANY_ROWS, f"limit is {limits.max_rows} rows")
-    return LoadedTable(name, columns, tuple(rows), tuple(blanks), dropped)
+    return LoadedTable(name, columns, tuple(rows), tuple(blanks), dropped, header_row)

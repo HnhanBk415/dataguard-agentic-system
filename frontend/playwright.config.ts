@@ -9,10 +9,10 @@ export default defineConfig({
   use: { baseURL: preview, channel: "chrome", timezoneId: "Asia/Ho_Chi_Minh" },
   webServer: [
     {
-      command: "python -m dataguard.cli migrate && python -m uvicorn dataguard.api.app:app --host 127.0.0.1 --port 8000",
+      command: "python -m dataguard.cli seed && python -m uvicorn dataguard.api.app:app --host 127.0.0.1 --port 8000",
       cwd: "..",
       url: `${api}/openapi.json`,
-      env: { PYTHONPATH: "backend/src", DATAGUARD_CONFIG_DIR: "backend/configs", DATAGUARD_DB_PATH: "var/playwright/session.sqlite" },
+      env: { PYTHONPATH: "backend/src", DATAGUARD_CONFIG_DIR: "backend/configs", DATAGUARD_DB_PATH: "frontend/test-results/session.sqlite", DATAGUARD_LLM_PROVIDER: "fixed" },
     },
     {
       command: "npm run build && npm run preview -- --strictPort",
