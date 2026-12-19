@@ -46,6 +46,7 @@ import type {
   SubmitIntakeResponse,
 } from "./planned";
 import { tokenStore } from "./tokenStore";
+import { toIntakeSession, type ApiSession } from "./intake";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
 
@@ -286,20 +287,17 @@ export class DataGuardApiClient {
   }
 
   createIntakeSession(): Promise<IntakeSession> {
-    return this.request("/intake/sessions", { method: "POST" });
+    return this.request<ApiSession>("/intake/sessions", { method: "POST" }).then(toIntakeSession);
   }
 
   getIntakeSession(sessionId: string): Promise<IntakeSession> {
-    return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}`);
+    return this.request<ApiSession>(`/intake/sessions/${encodeURIComponent(sessionId)}`).then(toIntakeSession);
   }
 
   /** Text is the user's request; files travel as separate parts and are never merged into it. */
   sendIntakeMessage(sessionId: string, message: { text: string; files: File[]; optionId?: string; clientMessageId: string }): Promise<unknown> {
     const form = new FormData();
-    form.append("text", message.text);
-    // Same id on a resend, so a message whose reply was lost is not stored twice.
-    form.append("client_message_id", message.clientMessageId);
-    if (message.optionId) form.append("option_id", message.optionId);
+    form.append("content", message.text);
     message.files.forEach((f) => form.append("files", f));
     return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}/messages`, { method: "POST", body: form });
   }
