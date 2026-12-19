@@ -13,6 +13,8 @@ const toFile = (f: IntakeFileLive): FileSummary => ({ ...f, source_name: f.sourc
 export function toIntakeSession(live: IntakeSessionLive): IntakeSession {
   const imported = live.data_status !== "pending_upload";
   const query = live.draft.query.trim();
+  // Ask where the files come from before importing. "Chưa chắc" is an answer too, although the relationship stays unknown.
+  const answered = live.source_relationship !== "unknown" || live.messages.some((m, i) => m.role === "user" && live.messages[i - 1]?.suggested_replies?.includes(m.content));
   const lastReply = live.messages.reduce((found, m, i) => (m.role === "assistant" ? i : found), -1);
   const messages = live.messages.map((m, i): IntakeMessage => {
     if (m.role === "user") {
@@ -39,7 +41,7 @@ export function toIntakeSession(live: IntakeSessionLive): IntakeSession {
     session_id: live.session_id,
     messages,
     files: live.files.map(toFile),
-    data_status: imported ? "imported" : live.files.length ? "ready_to_import" : "empty",
+    data_status: imported ? "imported" : live.files.length && answered ? "ready_to_import" : "empty",
     // "Tạo run" itself warns when an import still waits for the admin.
     draft: query ? { ...live.draft, query, status: imported ? "ready" : "waiting_for_data" } : null,
     source_relationship: RELATIONSHIP[live.source_relationship],

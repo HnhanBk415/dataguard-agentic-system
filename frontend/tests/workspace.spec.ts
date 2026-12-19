@@ -14,6 +14,27 @@ test("production preview authenticates against the local API", async ({ page }) 
   await expect(page.getByRole("heading", { name: "Tổng quan" })).toBeVisible();
 });
 
+test("intake preserves the message, file preview and reply after reopening", async ({ page }) => {
+  await login(page, "/imports/new");
+  const query = "Đối soát đơn hàng tháng 11 chi nhánh A";
+  await page.getByLabel("Chọn tệp").setInputFiles({
+    name: "orders_chat.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("order_id,branch_id,order_date,amount_vnd\nA901,A,2026-11-15,500000\n"),
+  });
+  await page.getByLabel("Tin nhắn").fill(query);
+  await page.getByLabel("Tin nhắn").press("Enter");
+  await expect(page.getByText(/Tôi đã đọc 1 tệp/)).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".chat__bubble")).toHaveText(query);
+  await expect(page.locator(".chat__facts")).toContainText("orders_chat.csv");
+  const submit = page.getByRole("button", { name: "Nạp dữ liệu", exact: true });
+  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "Hai hệ thống độc lập" }).click();
+  await expect(page.locator(".chat__part").last()).toContainText(query);
+  await expect(submit).toBeEnabled();
+});
+
 test("login restores the full mapping link", async ({ page }) => {
   const route = "/imports?view=mapping&source=a%26b";
   await login(page, route, "admin");
@@ -150,6 +171,8 @@ test("a Vietnamese report is confirmed only after the unclear parts are chosen",
   await header.fill("4");
   await page.getByRole("button", { name: "Đổi", exact: true }).click();
   await expect(page.getByText("Vẫn dùng lựa chọn cũ")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Nạp dữ liệu", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Chưa chắc" }).click();
   await page.getByRole("button", { name: "Nạp dữ liệu", exact: true }).click();
   await expect(page.getByText("Chờ admin xác nhận", { exact: true })).toBeVisible();
 
