@@ -148,3 +148,149 @@ def test_demo_scenario_uc03_chat_mapping_reject_and_invitations(tmp_path: Path) 
         )
         assert rej.status_code == 200
         assert rej.json()["mapping_status"] == "rejected"
+
+
+def test_figma_seed_workspace_inbox_audit_and_rules_expression(tmp_path: Path) -> None:
+    """Regression test for live 500s, mine=true, inbox, audit chain, and rules.expression."""
+    db_path = tmp_path / "figma_live.sqlite"
+    seed_figma_demo_database(db_path)
+    settings = load_settings(db_path=db_path)
+
+    with TestClient(create_app(settings)) as client:
+        req_headers = _login(client, "accountant_a")
+        mgr_headers = _login(client, "manager_a")
+        admin_headers = _login(client, "admin")
+
+        # 1. Dashboard & Imports return 200 with seeded schemas and awaiting run/cases
+        dash = client.get("/api/v1/dashboard/summary", headers=req_headers)
+        assert dash.status_code == 200
+        dash_body = dash.json()
+        assert dash_body["runs_awaiting_approval"] >= 1
+        assert dash_body["open_cases"] == 4
+        assert "run_7f3a2c" in dash_body["awaiting_run_ids"]
+
+        imports_resp = client.get("/api/v1/imports", headers=req_headers)
+        assert imports_resp.status_code == 200
+        import_ids = {item["import_id"] for item in imports_resp.json()["items"]}
+        assert {"IMP-NOV-ORD", "IMP-NOV-PAY", "IMP-NOV-STL"}.issubset(import_ids)
+
+        # 2. GET /runs?mine=true matches accountant_a (acc_branch_ab)
+        mine_resp = client.get("/api/v1/runs?mine=true", headers=req_headers)
+        assert mine_resp.status_code == 200
+        mine_ids = {item["run_id"] for item in mine_resp.json()["items"]}
+        assert {"run_7f3a2c", "run_6b19", "run_5d02", "run_7f40", "run_4c77"}.issubset(mine_ids)
+
+        # 3. Manager inbox sees run_7f3a2c
+        inbox_resp = client.get("/api/v1/approvals/inbox", headers=mgr_headers)
+        assert inbox_resp.status_code == 200
+        assert inbox_resp.json()["awaiting_count"] >= 1
+        assert any(i["run_id"] == "run_7f3a2c" for i in inbox_resp.json()["items"])
+
+        # 4. run_6b19 has consistent allocated_vnd (5.12M) and valid hash-chain audit events
+        detail_6b19 = client.get("/api/v1/runs/run_6b19", headers=req_headers)
+        assert detail_6b19.status_code == 200
+        assert detail_6b19.json()["allocated_vnd"] == 5_120_000
+
+        audit_6b19 = client.get("/api/v1/runs/run_6b19/audit", headers=req_headers)
+        assert audit_6b19.status_code == 200
+        assert audit_6b19.json()["chain_valid"] is True
+        assert len(audit_6b19.json()["events"]) >= 1
+
+        # 5. POST /rules/validate accepts FE's `expression` field (valid + SQLi rejection)
+        ok_rule = client.post(
+            "/api/v1/rules/validate",
+            headers=admin_headers,
+            json={
+                "rule_id": "R-ALLOC-04",
+                "timing": "ALWAYS",
+                "severity": "HARD",
+                "description": "Tổng phân bổ không vượt số tiền thanh toán",
+                "expression": (
+                    "sum(allocations[payment_id].amount_vnd) <= payments[payment_id].amount_vnd"
+                ),
+            },
+        )
+        assert ok_rule.status_code == 200
+        assert ok_rule.json()["valid"] is True
+        assert ok_rule.json()["activated"] is False
+
+        bad_rule = client.post(
+            "/api/v1/rules/validate",
+            headers=admin_headers,
+            json={
+                "rule_id": "R-BAD-01",
+                "timing": "ALWAYS",
+                "severity": "HARD",
+                "description": "SQLi attempt",
+                "expression": "1=1; DROP TABLE orders;--",
+            },
+        )
+        assert bad_rule.status_code == 200
+        assert bad_rule.json()["valid"] is False
+        assert bad_rule.json()["activated"] is False
+
+        # 6. Step 1 Reconciliation & Step 5 RepairView contract
+        recon = client.get("/api/v1/runs/run_7f3a2c/reconciliation", headers=req_headers)
+        assert recon.status_code == 200
+        assert recon.json()["source_relationship"] == "INDEPENDENT_SYSTEMS"
+        assert len(recon.json()["rows"]) >= 3
+
+        plan2 = client.get("/api/v1/runs/run_7f3a2c/plans/2", headers=req_headers)
+        assert plan2.status_code == 200
+        rep = plan2.json()["repair"]
+        assert rep is not None
+        assert len(rep["checks"]) >= 1
+        assert rep["fault"]["rule_id"]
+        assert any(c["verdict"] == "CHOSEN" for c in rep["candidates"])
+
+        # 7. Candidates response includes top-level expected_version & amount_vnd
+        cands = client.get(
+            "/api/v1/runs/run_7f3a2c/cases/CASE-032/candidates",
+            headers=req_headers,
+        )
+        assert cands.status_code == 200
+        assert cands.json()["expected_version"] == 1
+        assert cands.json()["amount_vnd"] == 1_200_000
+
+        # 8. run_6b19 report does not double-count allocated_vnd (exact 5,120,000)
+        rep_6b19 = client.get("/api/v1/runs/run_6b19/report?format=json", headers=req_headers)
+        assert rep_6b19.status_code == 200
+        assert rep_6b19.json()["total_allocated_vnd"] == 5_120_000
+
+        # 9. Manager can approve AND commit run_7f3a2c cleanly without seed-version drift
+        pkg_hash = client.get("/api/v1/runs/run_7f3a2c", headers=mgr_headers).json()["package_hash"]
+        dec = client.post(
+            "/api/v1/runs/run_7f3a2c/decision",
+            headers=mgr_headers,
+            json={"package_hash": pkg_hash, "approved": True, "reason": "Đã kiểm tra chứng từ"},
+        )
+        assert dec.status_code == 200
+        assert dec.json()["status"] == "APPROVED"
+
+        com = client.post(
+            "/api/v1/runs/run_7f3a2c/commit",
+            headers={**mgr_headers, "Idempotency-Key": "commit-7f3a2c-e2e"},
+            json={"package_hash": pkg_hash},
+        )
+        assert com.status_code == 200
+        assert com.json()["status"] == "COMMITTED"
+        assert com.json()["drift_detected"] is False
+
+        # 10. POST /runs with seeded confirmed imports succeeds (no 422)
+        new_run = client.post(
+            "/api/v1/runs",
+            headers=req_headers,
+            json={
+                "query": "Đối soát đơn hàng tháng 11 chi nhánh A",
+                "import_ids": ["IMP-NOV-ORD", "IMP-NOV-PAY", "IMP-NOV-STL"],
+                "branch_ids": ["A"],
+                "date_start": "2026-11-01T00:00:00+07:00",
+                "date_end_exclusive": "2026-12-01T00:00:00+07:00",
+                "allow_partial_completion": True,
+            },
+        )
+        assert new_run.status_code == 200
+
+        # 11. Drift retry on run_4c77 works without 503
+        retry_resp = client.post("/api/v1/runs/run_4c77/retry", headers=mgr_headers)
+        assert retry_resp.status_code == 200

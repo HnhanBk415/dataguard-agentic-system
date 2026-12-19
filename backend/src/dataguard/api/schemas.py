@@ -161,6 +161,7 @@ class RuleValidationRequest(StrictModel):
     severity: Literal["HARD", "SOFT"]
     expression_ast: dict[str, Any] | None = None
     expression_text: str | None = None
+    expression: str | None = None
     description: str = Field(min_length=1)
 
 
@@ -262,6 +263,8 @@ class MatchCandidateItem(StrictModel):
 class CaseCandidatesResponse(StrictModel):
     run_id: str
     case_id: str
+    amount_vnd: StrictInt = Field(default=0, ge=0)
+    expected_version: StrictInt = Field(default=1, ge=1)
     candidates: list[MatchCandidateItem] = Field(default_factory=list)
 
 
