@@ -19,7 +19,10 @@ from dataguard.api.schemas import (
     ImportMetadataResponse,
     ImportSchemaPreviewResponse,
     ImportUploadResponse,
+    RejectMappingRequest,
+    RejectMappingResponse,
 )
+from dataguard.core.base import utc_now
 from dataguard.core.policy_model import Principal, Role
 from dataguard.core.settings import AppSettings
 from dataguard.data_engine.import_service import ImportConflict, materialize_import, register_import
@@ -233,4 +236,32 @@ def confirm_import_mapping(
         mapping_status="confirmed",
         confirmed_by=saved.confirmed_by,
         confirmed_at=saved.confirmed_at,
+    )
+
+
+@router.post(
+    "/{import_id}/mapping/reject",
+    response_model=RejectMappingResponse,
+    responses={code: value for code, value in STANDARD_ERROR_RESPONSES.items() if code != 501},
+    summary="Reject an import column mapping with mandatory reason (admin only)",
+)
+def reject_import_mapping(
+    import_id: str,
+    payload: RejectMappingRequest,
+    principal: Principal = Depends(require_roles(Role.ADMIN)),
+    conn: sqlite3.Connection = Depends(_db),
+) -> RejectMappingResponse:
+    _visible(conn, principal, import_id)
+    now = utc_now()
+    with conn:
+        conn.execute(
+            "UPDATE imports SET mapping_status = 'rejected' WHERE import_id = ?",
+            (import_id,),
+        )
+    return RejectMappingResponse(
+        import_id=import_id,
+        mapping_status="rejected",
+        reason=payload.reason.strip(),
+        rejected_by=principal.user_id,
+        rejected_at=now,
     )
