@@ -31,6 +31,7 @@ def infer_mandatory_dependencies(plan: Plan) -> dict[str, list[str]]:
     """
     allocs_by_order: dict[str, list[str]] = {}
     links_by_payment: dict[str, list[str]] = {}
+    fixes_by_order: dict[str, list[str]] = {}
 
     for action in plan.actions:
         if action.kind != ActionKind.WRITE:
@@ -41,6 +42,9 @@ def infer_mandatory_dependencies(plan: Plan) -> dict[str, list[str]]:
         elif action.tool == WriteToolName.LINK_SOURCE_RECORD.value:
             pid = str(action.args["payment_id"])
             links_by_payment.setdefault(pid, []).append(action.action_id)
+        elif action.tool == WriteToolName.FIX_BRANCH.value:
+            oid = str(action.args["order_id"])
+            fixes_by_order.setdefault(oid, []).append(action.action_id)
 
     inferred: dict[str, list[str]] = {a.action_id: [] for a in plan.actions}
     for action in plan.actions:
@@ -52,7 +56,9 @@ def infer_mandatory_dependencies(plan: Plan) -> dict[str, list[str]]:
             extra.update(allocs_by_order.get(oid, []))
         elif action.tool == WriteToolName.ALLOCATE_PAYMENT.value:
             pid = str(action.args["payment_id"])
+            oid = str(action.args["order_id"])
             extra.update(links_by_payment.get(pid, []))
+            extra.update(fixes_by_order.get(oid, []))
         extra.discard(action.action_id)
         # Only list dependencies that are genuinely inferred (not already explicit)
         new_deps = sorted(extra - set(action.depends_on))

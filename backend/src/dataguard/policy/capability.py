@@ -39,12 +39,14 @@ _TOOL_REQUIRED_USES: dict[WriteToolName, frozenset[str]] = {
     WriteToolName.UPDATE_PAYMENT_STATUS: frozenset(
         {"allocation", "reconciliation", "status_update", "review"}
     ),
-    WriteToolName.LINK_SOURCE_RECORD: frozenset(
-        {"reconciliation", "source_linking", "allocation"}
-    ),
+    WriteToolName.LINK_SOURCE_RECORD: frozenset({"reconciliation", "source_linking", "allocation"}),
     WriteToolName.CREATE_REVIEW_CASE: frozenset(
         {"reconciliation", "review", "allocation", "audit"}
     ),
+    WriteToolName.MARK_DUPLICATE: frozenset(
+        {"reconciliation", "review", "source_linking", "allocation"}
+    ),
+    WriteToolName.FIX_BRANCH: frozenset({"reconciliation", "allocation", "status_update"}),
 }
 
 
@@ -693,9 +695,7 @@ def verify_action_evidence(
 
         # 3. Tool-specific eligibility, target matching, and intersected amount cap
         if write_tool == WriteToolName.ALLOCATE_PAYMENT:
-            if any(
-                n.relation == EvidenceRelation.AMOUNT_DATE_HEURISTIC.value for n in lineage
-            ):
+            if any(n.relation == EvidenceRelation.AMOUNT_DATE_HEURISTIC.value for n in lineage):
                 violations.append(
                     Violation(
                         code=ViolationCode.INELIGIBLE_EVIDENCE,

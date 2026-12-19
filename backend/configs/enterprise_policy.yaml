@@ -11,6 +11,7 @@ protected_tables:
 allowed_fields:
   orders:
     - payment_status
+    - branch_id
   payment_allocations:
     - payment_id
     - order_id
@@ -22,6 +23,13 @@ allowed_fields:
     - payment_id
     - source_record_id
     - verified_by_rule
+  payment_duplicate_flags:
+    - flag_id
+    - payment_id
+    - duplicate_of_payment_id
+    - evidence_id
+    - status
+    - idempotency_key
   review_cases:
     - branch_id
     - order_id
@@ -86,6 +94,16 @@ rules:
     requires_evidence: true
     requires_approval: true
   - tool: create_review_case
+    kind: write
+    effect: allow
+    requires_evidence: false
+    requires_approval: true
+  - tool: mark_duplicate
+    kind: write
+    effect: allow
+    requires_evidence: true
+    requires_approval: true
+  - tool: fix_branch
     kind: write
     effect: allow
     requires_evidence: true

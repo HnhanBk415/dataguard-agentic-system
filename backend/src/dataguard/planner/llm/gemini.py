@@ -225,6 +225,10 @@ def create_llm_client(settings: AppSettings, *, api_key: str | None = None) -> L
     from dotenv import dotenv_values
 
     provider = settings.llm_provider.strip().lower()
+    if provider == "fixed":
+        from .fixed import FixedDemoLLMClient
+
+        return FixedDemoLLMClient(model=settings.llm_model)
     if provider == "gemini":
         return GeminiLLMClient(
             model=settings.llm_model,

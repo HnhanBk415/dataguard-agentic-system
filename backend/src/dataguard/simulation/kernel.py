@@ -15,9 +15,9 @@ from typing import Any
 
 from dataguard.core.base import utc_now
 from dataguard.core.interfaces import PolicyService
-from dataguard.core.plan import ActionKind, Plan
+from dataguard.core.plan import ActionKind, Plan, WriteToolName
 from dataguard.core.policy_model import EffectivePolicy, EnforcementEvent, Principal, TaskScope
-from dataguard.core.simulation import ActionTraceStep, DiffType, SimulationResult
+from dataguard.core.simulation import ActionTraceStep, DiffType, ResourceEffect, SimulationResult
 from dataguard.core.violation import (
     Violation,
     ViolationCode,
@@ -281,6 +281,25 @@ def execute_plan(
 
         # 5c. Execute typed handler and capture exact per-action row changes
         pre_action_state = capture_domain_state(conn, ctx.tenant_id)
+        step_resource_effects: list[ResourceEffect] = []
+        payment_before_used: tuple[str, int, int] | None = None
+        if action.tool == WriteToolName.ALLOCATE_PAYMENT.value:
+            pid = str(action.args["payment_id"])
+            p_row = conn.execute(
+                "SELECT amount_vnd, effective_status FROM payments "
+                "WHERE payment_id = ? AND tenant_id = ?",
+                (pid, ctx.tenant_id),
+            ).fetchone()
+            if p_row is not None:
+                limit_vnd = (
+                    int(p_row["amount_vnd"]) if str(p_row["effective_status"]) == "Confirmed" else 0
+                )
+                used_row = conn.execute(
+                    "SELECT COALESCE(SUM(amount_vnd), 0) FROM payment_allocations "
+                    "WHERE payment_id = ? AND tenant_id = ? AND status = 'Active'",
+                    (pid, ctx.tenant_id),
+                ).fetchone()
+                payment_before_used = (pid, int(used_row[0]) if used_row else 0, limit_vnd)
         try:
             active_registry.execute_action(conn, action, ctx)
         except Exception as exc:
@@ -312,6 +331,20 @@ def execute_plan(
             continue
 
         post_action_state = capture_domain_state(conn, ctx.tenant_id)
+        if payment_before_used is not None:
+            pid, before_used, limit_vnd = payment_before_used
+            delta_vnd = int(action.args["amount_vnd"])
+            after_used = before_used + delta_vnd
+            step_resource_effects.append(
+                ResourceEffect(
+                    resource=f"payment:{pid}",
+                    before_vnd=before_used,
+                    delta_vnd=delta_vnd,
+                    after_vnd=after_used,
+                    limit_vnd=limit_vnd,
+                    remaining_vnd=limit_vnd - after_used,
+                )
+            )
         action_changes = compute_row_changes(
             pre_action_state,
             post_action_state,
@@ -390,17 +423,26 @@ def execute_plan(
             failed_actions.add(action.action_id)
             all_blocking_violations.extend(action_violations)
 
+        step_status = "FAILED"
+        if step_passed:
+            step_status = (
+                "WAITING_HUMAN"
+                if action.tool == WriteToolName.CREATE_REVIEW_CASE.value
+                else "PASSED"
+            )
+
         trace.append(
             ActionTraceStep(
                 action_id=action.action_id,
                 tool=action.tool,
                 order_index=order_idx,
-                status="PASSED" if step_passed else "FAILED",
+                status=step_status,
                 pre_checks_passed=True,
                 post_checks_passed=post_ok,
                 always_invariants_passed=always_ok,
                 row_changes_count=len(action_changes),
                 violations=action_violations,
+                resource_effects=step_resource_effects,
             )
         )
 

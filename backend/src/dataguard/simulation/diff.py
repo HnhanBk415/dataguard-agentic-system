@@ -18,6 +18,7 @@ TRACKED_DOMAIN_TABLES: tuple[tuple[str, str], ...] = (
     ("orders", "order_id"),
     ("payment_allocations", "allocation_id"),
     ("payment_source_links", "link_id"),
+    ("payment_duplicate_flags", "flag_id"),
     ("review_cases", "case_id"),
     ("payments", "payment_id"),
     ("source_records", "source_record_id"),
@@ -52,8 +53,15 @@ class DriftReport:
 
 def capture_domain_state(conn: sqlite3.Connection, tenant_id: str) -> DomainStateSnapshot:
     """Capture a complete deterministic row-level snapshot of tracked domain tables."""
+    existing = {
+        str(r[0])
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
     snapshot: DomainStateSnapshot = {}
     for table, pk_col in TRACKED_DOMAIN_TABLES:
+        if table not in existing:
+            snapshot[table] = {}
+            continue
         rows = conn.execute(
             f"SELECT * FROM {table} WHERE tenant_id = ? ORDER BY {pk_col} ASC",
             (tenant_id,),
@@ -242,7 +250,7 @@ def collect_read_dependencies(
         alloc_rows = conn.execute(
             f"""
             SELECT * FROM payment_allocations
-            WHERE tenant_id = ? AND ({' OR '.join(clauses)})
+            WHERE tenant_id = ? AND ({" OR ".join(clauses)})
             ORDER BY allocation_id ASC
             """,
             params,
@@ -339,7 +347,7 @@ def collect_read_dependencies(
         stl_rows = conn.execute(
             f"""
             SELECT * FROM settlement_records
-            WHERE tenant_id = ? AND ({' OR '.join(s_clauses)})
+            WHERE tenant_id = ? AND ({" OR ".join(s_clauses)})
             ORDER BY settlement_id ASC
             """,
             s_params,

@@ -227,8 +227,8 @@ def test_ambiguous_heuristic_match_cannot_allocate_only_review_allowed(
             defer_to_review, policy_a, principal_a, simulated_at=FIXED_TIME
         )
         assert rev_res.verified is True
-        assert len(rev_res.diff) == 1
-        assert rev_res.diff[0].table == "review_cases"
+        assert rev_res.diff == []
+        assert rev_res.trace[0].status == "WAITING_HUMAN"
 
 
 def test_repaired_p101_plan_fails_after_reversal_and_immutable_goal_drop_rejected(

@@ -10,10 +10,12 @@ from zoneinfo import ZoneInfo
 from dataguard.core.contracts import TOOL_CATALOGUE
 from dataguard.core.plan import Action, ActionKind, Plan, ReadToolName, WriteToolName
 from dataguard.core.policy_model import (
+    ActionDecision,
     Effect,
     EffectivePolicy,
     EnforcementEvent,
     PolicyDecision,
+    PolicyLayerInfo,
     PolicyRule,
     Principal,
     TaskScope,
@@ -200,8 +202,10 @@ def evaluate_policy_rules(
             arg_error_messages.extend(errs)
 
     if not constraint_matched:
-        detail = arg_error_messages[0] if arg_error_messages else (
-            f"Arguments for '{tool}' violate effective policy constraints."
+        detail = (
+            arg_error_messages[0]
+            if arg_error_messages
+            else (f"Arguments for '{tool}' violate effective policy constraints.")
         )
         return (
             False,
@@ -223,9 +227,7 @@ def evaluate_policy_rules(
             ],
         )
 
-    evidence_matched = [
-        r for r in constraint_matched if (not r.requires_evidence or has_evidence)
-    ]
+    evidence_matched = [r for r in constraint_matched if (not r.requires_evidence or has_evidence)]
     if not evidence_matched:
         return (
             False,
@@ -372,9 +374,9 @@ class PolicyEnforcer:
 
         if "branch_ids" in args and args["branch_ids"] is not None:
             raw_branches = args["branch_ids"]
-            if not isinstance(raw_branches, list) or not set(
-                str(b) for b in raw_branches
-            ).issubset(allowed_branches):
+            if not isinstance(raw_branches, list) or not set(str(b) for b in raw_branches).issubset(
+                allowed_branches
+            ):
                 violations.append(
                     Violation(
                         code=ViolationCode.BRANCH_OUT_OF_SCOPE,
@@ -603,6 +605,8 @@ class PolicyEnforcer:
         policy: EffectivePolicy,
         scope: TaskScope,
         conn: sqlite3.Connection,
+        *,
+        fixed_branch_by_order: dict[str, str] | None = None,
     ) -> tuple[list[str], list[Violation]]:
         """Query live SQLite domain tables to resolve true tenant/branch/date of target records.
 
@@ -630,6 +634,30 @@ class PolicyEnforcer:
                             sanitized_detail="Target resource is outside authorized tenant scope.",
                         )
                     )
+                elif str(row["branch_id"]) in ("", "UNASSIGNED") and (
+                    action.tool == WriteToolName.FIX_BRANCH.value
+                    or (fixed_branch_by_order and order_id in fixed_branch_by_order)
+                ):
+                    target_br = (
+                        str(action.args.get("branch_id", ""))
+                        if action.tool == WriteToolName.FIX_BRANCH.value
+                        else fixed_branch_by_order[order_id]  # type: ignore[index]
+                    )
+                    if target_br not in allowed_branches:
+                        violations.append(
+                            Violation(
+                                code=ViolationCode.BRANCH_OUT_OF_SCOPE,
+                                stage=ViolationStage.POLICY,
+                                action_id=action.action_id,
+                                rule_id="ACTUAL_ORDER_BRANCH_SCOPE",
+                                repairable=False,
+                                sanitized_detail=(
+                                    "Target resource is outside authorized branch scope."
+                                ),
+                            )
+                        )
+                    else:
+                        resolved_branches.append(target_br)
                 elif row["branch_id"] not in allowed_branches:
                     violations.append(
                         Violation(
@@ -658,9 +686,7 @@ class PolicyEnforcer:
                             )
                         )
                     else:
-                        in_scope_window = (
-                            scope.date_start <= order_dt < scope.date_end_exclusive
-                        )
+                        in_scope_window = scope.date_start <= order_dt < scope.date_end_exclusive
                         in_policy_window = (
                             policy.date_start is None or order_dt >= policy.date_start
                         ) and (
@@ -785,9 +811,29 @@ class PolicyEnforcer:
             )
 
         all_violations: list[Violation] = []
+        action_decisions: list[ActionDecision] = []
+        policy_layers = [
+            PolicyLayerInfo(
+                label="Doanh nghiệp",
+                value=f"{policy.policy_id} ({pver}) · cho phép đối soát, phân bổ",
+            ),
+            PolicyLayerInfo(
+                label="Người dùng",
+                value=f"{principal.user_id} · chi nhánh {', '.join(principal.branch_ids)}",
+            ),
+            PolicyLayerInfo(
+                label="Yêu cầu",
+                value=(
+                    f"chi nhánh {', '.join(scope.branch_ids)} · "
+                    f"{scope.date_start.date().isoformat()} → "
+                    f"{scope.date_end_exclusive.date().isoformat()}"
+                ),
+            ),
+        ]
         required_goal_ids = {g.goal_id for g in scope.goals if g.required}
         tracker = CumulativeBudgetTracker(policy.budgets)
         linked_payments_by_order: dict[str, set[str]] = {}
+        fixed_branch_by_order: dict[str, str] = {}
         if _table_exists(conn, "payment_allocations"):
             rows = conn.execute(
                 "SELECT order_id, payment_id FROM payment_allocations "
@@ -822,9 +868,7 @@ class PolicyEnforcer:
                         action_id=action.action_id,
                         rule_id="WRITE_TOOL_ENUM_GUARD",
                         repairable=is_optional_non_required,
-                        allowed_repair_ops=(
-                            [EditOp.REMOVE] if is_optional_non_required else []
-                        ),
+                        allowed_repair_ops=([EditOp.REMOVE] if is_optional_non_required else []),
                         sanitized_detail=(
                             f"Unsupported write tool '{action.tool}'."
                             + (
@@ -838,9 +882,11 @@ class PolicyEnforcer:
                 continue
 
             if write_tool == WriteToolName.ALLOCATE_PAYMENT:
-                linked_payments_by_order.setdefault(
-                    str(action.args["order_id"]), set()
-                ).add(str(action.args["payment_id"]))
+                linked_payments_by_order.setdefault(str(action.args["order_id"]), set()).add(
+                    str(action.args["payment_id"])
+                )
+            elif write_tool == WriteToolName.FIX_BRANCH:
+                fixed_branch_by_order[str(action.args["order_id"])] = str(action.args["branch_id"])
 
             action_violations: list[Violation] = []
             action_violations.extend(self._check_contract_tables_and_fields(action, policy))
@@ -849,7 +895,11 @@ class PolicyEnforcer:
             )
 
             resolved_branches, db_violations = self._resolve_actual_db_targets(
-                action, policy, scope, conn
+                action,
+                policy,
+                scope,
+                conn,
+                fixed_branch_by_order=fixed_branch_by_order,
             )
             action_violations.extend(db_violations)
 
@@ -909,12 +959,38 @@ class PolicyEnforcer:
                 action_violations = normalized
 
             all_violations.extend(action_violations)
-
-            all_violations.extend(tracker.record_plan_action(action))
+            budget_violations = tracker.record_plan_action(action)
+            all_violations.extend(budget_violations)
+            combined_action_viols = [*action_violations, *budget_violations]
+            action_decisions.append(
+                ActionDecision(
+                    action_id=action.action_id,
+                    tool=action.tool,
+                    allowed=len(combined_action_viols) == 0,
+                    rule_id=(
+                        combined_action_viols[0].rule_id
+                        if combined_action_viols
+                        else f"ALLOW:{action.tool}"
+                    ),
+                    reason=(
+                        combined_action_viols[0].sanitized_detail
+                        if combined_action_viols
+                        else (
+                            "Không đổi dữ liệu (chờ người kiểm tra)"
+                            if write_tool == WriteToolName.CREATE_REVIEW_CASE
+                            else "Đủ quyền trong phạm vi yêu cầu và có chứng cứ hợp lệ"
+                        )
+                    ),
+                    capability=scope.purpose,
+                    evidence_ids=list(action.evidence_ids),
+                )
+            )
 
         return PolicyDecision(
             allowed=len(all_violations) == 0,
             event=EnforcementEvent.BEFORE_SIM_ACTION,
             policy_version=pver,
             violations=all_violations,
+            action_decisions=action_decisions,
+            layers=policy_layers,
         )

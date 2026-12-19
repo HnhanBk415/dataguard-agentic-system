@@ -13,7 +13,6 @@ tool, args, simulated_at)` so replaying on the same snapshot yields byte-identic
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,7 +24,9 @@ from dataguard.core.plan import (
     Action,
     AllocatePaymentArgs,
     CreateReviewCaseArgs,
+    FixBranchArgs,
     LinkSourceRecordArgs,
+    MarkDuplicateArgs,
     UpdatePaymentStatusArgs,
     WriteToolName,
 )
@@ -238,7 +239,7 @@ def handle_create_review_case(
     action: Action,
     ctx: ExecutionContext,
 ) -> HandlerResult:
-    """Create a scoped manual review case (never implies Paid status)."""
+    """Escalate an unresolved discrepancy for manual review (WAITING_HUMAN, no DB diff)."""
     args = CreateReviewCaseArgs.model_validate(action.args)
     branch_id = _resolve_review_branch(conn, ctx.tenant_id, args.order_id, args.payment_id)
 
@@ -251,50 +252,110 @@ def handle_create_review_case(
         args.payment_id,
         args.reason_code,
     )
-    idempotency_key = deterministic_id(
-        "IDEM-CASE",
-        ctx.tenant_id,
-        ctx.plan_id,
-        action.action_id,
-        args.order_id,
-        args.payment_id,
-        args.reason_code,
-        length=16,
-    )
-    evidence_ids_json = json.dumps(sorted(set(action.evidence_ids)), separators=(",", ":"))
-
-    conn.execute(
-        """
-        INSERT INTO review_cases (
-            case_id, tenant_id, branch_id, order_id, payment_id,
-            discrepancy_type, reason_code, evidence_ids_json,
-            status, idempotency_key, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?)
-        """,
-        (
-            case_id,
-            ctx.tenant_id,
-            branch_id,
-            args.order_id,
-            args.payment_id,
-            args.reason_code,
-            args.reason_code,
-            evidence_ids_json,
-            idempotency_key,
-            ctx.timestamp_iso,
-        ),
-    )
     return HandlerResult(
         action_id=action.action_id,
         tool=WriteToolName.CREATE_REVIEW_CASE.value,
-        affected_pks={"review_cases": [case_id]},
+        affected_pks={},
         metadata={
             "case_id": case_id,
             "branch_id": branch_id,
             "order_id": args.order_id,
             "payment_id": args.payment_id,
             "reason_code": args.reason_code,
+            "waiting_human": True,
         },
+    )
+
+
+def handle_mark_duplicate(
+    conn: sqlite3.Connection,
+    action: Action,
+    ctx: ExecutionContext,
+) -> HandlerResult:
+    """Flag a suspected duplicate payment without modifying canonical payments rows."""
+    args = MarkDuplicateArgs.model_validate(action.args)
+    if not action.evidence_ids:
+        raise ValueError("mark_duplicate requires at least one verified evidence_id")
+    evidence_id = action.evidence_ids[0]
+    flag_id = deterministic_id(
+        "DUP",
+        ctx.tenant_id,
+        ctx.plan_id,
+        action.action_id,
+        args.payment_id,
+        args.duplicate_of,
+    )
+    idempotency_key = deterministic_id(
+        "IDEM-DUP",
+        ctx.tenant_id,
+        ctx.plan_id,
+        action.action_id,
+        args.payment_id,
+        args.duplicate_of,
+        length=16,
+    )
+    conn.execute(
+        """
+        INSERT INTO payment_duplicate_flags (
+            flag_id, tenant_id, payment_id, duplicate_of_payment_id,
+            evidence_id, status, idempotency_key, created_at
+        ) VALUES (?, ?, ?, ?, ?, 'SuspectedDuplicate', ?, ?)
+        """,
+        (
+            flag_id,
+            ctx.tenant_id,
+            args.payment_id,
+            args.duplicate_of,
+            evidence_id,
+            idempotency_key,
+            ctx.timestamp_iso,
+        ),
+    )
+    return HandlerResult(
+        action_id=action.action_id,
+        tool=WriteToolName.MARK_DUPLICATE.value,
+        affected_pks={"payment_duplicate_flags": [flag_id]},
+        metadata={
+            "flag_id": flag_id,
+            "payment_id": args.payment_id,
+            "duplicate_of": args.duplicate_of,
+            "evidence_id": evidence_id,
+        },
+    )
+
+
+def handle_fix_branch(
+    conn: sqlite3.Connection,
+    action: Action,
+    ctx: ExecutionContext,
+) -> HandlerResult:
+    """Populate an empty/unassigned order branch_id from verified settlement evidence."""
+    args = FixBranchArgs.model_validate(action.args)
+    cursor = conn.execute(
+        """
+        UPDATE orders
+        SET branch_id = ?,
+            row_version = row_version + 1,
+            updated_at = ?
+        WHERE order_id = ? AND tenant_id = ? AND (branch_id = '' OR branch_id = 'UNASSIGNED')
+        """,
+        (
+            args.branch_id,
+            ctx.timestamp_iso,
+            args.order_id,
+            ctx.tenant_id,
+        ),
+    )
+    if cursor.rowcount != 1:
+        raise ValueError(
+            f"fix_branch expected 1 unassigned order row for {args.order_id!r}, "
+            f"modified {cursor.rowcount}"
+        )
+    return HandlerResult(
+        action_id=action.action_id,
+        tool=WriteToolName.FIX_BRANCH.value,
+        affected_pks={"orders": [args.order_id]},
+        metadata={"order_id": args.order_id, "branch_id": args.branch_id},
     )
 
 
@@ -303,6 +364,8 @@ DEFAULT_WRITE_HANDLERS: dict[str, WriteHandlerFn] = {
     WriteToolName.UPDATE_PAYMENT_STATUS.value: handle_update_payment_status,
     WriteToolName.LINK_SOURCE_RECORD.value: handle_link_source_record,
     WriteToolName.CREATE_REVIEW_CASE.value: handle_create_review_case,
+    WriteToolName.MARK_DUPLICATE.value: handle_mark_duplicate,
+    WriteToolName.FIX_BRANCH.value: handle_fix_branch,
 }
 
 __all__ = [
@@ -313,6 +376,8 @@ __all__ = [
     "deterministic_id",
     "handle_allocate_payment",
     "handle_create_review_case",
+    "handle_fix_branch",
     "handle_link_source_record",
+    "handle_mark_duplicate",
     "handle_update_payment_status",
 ]
