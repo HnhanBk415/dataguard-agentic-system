@@ -103,7 +103,9 @@ class GeminiLLMClient:
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
                 response_mime_type="application/json",
-                response_schema=output_model,
+                # Not response_schema: the Gemini Developer API rejects additionalProperties there,
+                # which every StrictModel and free-form dict produces.
+                response_json_schema=output_model.model_json_schema(),
             )
         except ImportError:
             # Fallback config dict only if google-genai types absent during injected-client tests
@@ -112,7 +114,7 @@ class GeminiLLMClient:
                 "temperature": request.temperature,
                 "max_output_tokens": request.max_output_tokens,
                 "response_mime_type": "application/json",
-                "response_schema": output_model.model_json_schema(),
+                "response_json_schema": output_model.model_json_schema(),
             }
 
     def generate_structured(
