@@ -305,6 +305,18 @@
       },
       "Body_post_intake_message_api_v1_intake_sessions__session_id__messages_post": {
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Message Id"
+          },
           "content": {
             "default": "",
             "title": "Content",
@@ -331,6 +343,19 @@
             "format": "binary",
             "title": "File",
             "type": "string"
+          },
+          "header_row": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Row"
           },
           "source_type": {
             "enum": [
@@ -704,6 +729,16 @@
             "minimum": 1.0,
             "title": "Source Version",
             "type": "integer"
+          },
+          "value_rules": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1326,6 +1361,13 @@
             ],
             "title": "Branch Column"
           },
+          "branch_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Branch Ids",
+            "type": "array"
+          },
           "detected_columns": {
             "items": {
               "type": "string"
@@ -1347,6 +1389,18 @@
             "minLength": 1,
             "title": "Filename",
             "type": "string"
+          },
+          "header_row": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Row"
           },
           "import_id": {
             "anyOf": [
@@ -1396,6 +1450,25 @@
               }
             ],
             "title": "Sheet"
+          },
+          "sheets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
           },
           "source_name": {
             "default": "",
@@ -1659,12 +1732,25 @@
       "ImportSchemaPreviewResponse": {
         "additionalProperties": false,
         "properties": {
+          "canonical_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Canonical Fields",
+            "type": "array"
+          },
           "detected_columns": {
             "items": {
               "type": "string"
             },
             "title": "Detected Columns",
             "type": "array"
+          },
+          "header_row": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Header Row",
+            "type": "integer"
           },
           "import_id": {
             "title": "Import Id",
@@ -1689,6 +1775,27 @@
             "minimum": 1.0,
             "title": "Source Version",
             "type": "integer"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          },
+          "value_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "warnings": {
             "items": {
@@ -1775,10 +1882,53 @@
         "title": "ImportUploadResponse",
         "type": "object"
       },
+      "IntakeFileUpdate": {
+        "additionalProperties": false,
+        "description": "Correct which sheet and row of a staged file are used.",
+        "properties": {
+          "header_row": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Row"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          }
+        },
+        "title": "IntakeFileUpdate",
+        "type": "object"
+      },
       "IntakeMessage": {
         "additionalProperties": false,
         "description": "Single turn in an intake chat session.",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Message Id"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -1898,6 +2048,47 @@
           "user_id"
         ],
         "title": "IntakeSession",
+        "type": "object"
+      },
+      "IntakeSessionListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeSessionSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "IntakeSessionListResponse",
+        "type": "object"
+      },
+      "IntakeSessionSummary": {
+        "additionalProperties": false,
+        "description": "One saved conversation in the owner's history.",
+        "properties": {
+          "session_id": {
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "title",
+          "updated_at"
+        ],
+        "title": "IntakeSessionSummary",
         "type": "object"
       },
       "MatchCandidateItem": {
@@ -3547,6 +3738,130 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValueProposal": {
+        "additionalProperties": false,
+        "description": "None means the file does not settle the question, so a person has to choose.",
+        "properties": {
+          "amount_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "plain",
+                  "dot",
+                  "comma"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Format"
+          },
+          "date_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "iso",
+                  "ymd",
+                  "dmy",
+                  "mdy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Format"
+          },
+          "needs_default_currency": {
+            "default": false,
+            "title": "Needs Default Currency",
+            "type": "boolean"
+          },
+          "status_values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Status Values",
+            "type": "object"
+          },
+          "total_rows": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Total Rows",
+            "type": "array"
+          }
+        },
+        "title": "ValueProposal",
+        "type": "object"
+      },
+      "ValueRules": {
+        "additionalProperties": false,
+        "description": "Part of a confirmed mapping. The defaults accept only already canonical text.",
+        "properties": {
+          "amount_format": {
+            "default": "plain",
+            "enum": [
+              "plain",
+              "dot",
+              "comma"
+            ],
+            "title": "Amount Format",
+            "type": "string"
+          },
+          "date_format": {
+            "default": "iso",
+            "enum": [
+              "iso",
+              "ymd",
+              "dmy",
+              "mdy"
+            ],
+            "title": "Date Format",
+            "type": "string"
+          },
+          "default_currency": {
+            "anyOf": [
+              {
+                "const": "VND",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Currency"
+          },
+          "skipped_rows": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "title": "Skipped Rows",
+            "type": "array"
+          },
+          "status_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "title": "Status Map",
+            "type": "object"
+          }
+        },
+        "title": "ValueRules",
+        "type": "object"
+      },
       "VersionStamp": {
         "additionalProperties": false,
         "description": "Immutable version vector pinning baseline state across policy, simulation, and commit.",
@@ -4539,6 +4854,99 @@
       }
     },
     "/api/v1/intake/sessions": {
+      "get": {
+        "operationId": "list_sessions_api_v1_intake_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeSessionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "List the caller's own saved intake conversations, newest first",
+        "tags": [
+          "intake-chat"
+        ]
+      },
       "post": {
         "operationId": "start_intake_session_api_v1_intake_sessions_post",
         "responses": {
@@ -4706,6 +5114,117 @@
           }
         },
         "summary": "Fetch full intake chat history, file summaries, source relationship, and draft",
+        "tags": [
+          "intake-chat"
+        ]
+      }
+    },
+    "/api/v1/intake/sessions/{session_id}/files/{file_id}": {
+      "patch": {
+        "operationId": "update_intake_file_api_v1_intake_sessions__session_id__files__file_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeFileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "Choose another sheet or header row for a file that is not submitted yet",
         "tags": [
           "intake-chat"
         ]

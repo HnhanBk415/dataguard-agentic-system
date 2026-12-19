@@ -103,7 +103,8 @@ def test_reseed_restores_legacy_history_only_once(db):
     path = db.execute("PRAGMA database_list").fetchone()["file"]
     with db:
         db.execute("DROP TABLE import_schemas")
-        db.execute("DELETE FROM schema_migrations WHERE filename='0002_import_schemas.sql'")
+        db.execute("DELETE FROM schema_migrations WHERE filename IN "
+            "('0002_import_schemas.sql','0005_import_header_row.sql')")
         db.execute("DELETE FROM mapping_versions")
     for _ in range(2):
         seed_demo_database(path, load_settings().resolved_datasets_dir)

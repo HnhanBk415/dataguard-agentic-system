@@ -617,9 +617,26 @@ class ExecutionHarness:
                 return outcome
 
         if not sim_result.diff:
+            # No change is not the same as no work: open findings still need a person.
+            # Repeated export rows are already one canonical payment, so they are only reported.
+            open_cases = [
+                c
+                for c in cases or []
+                if c.status == "Open" and c.discrepancy_type != "CONFIRMED_SOURCE_DUPLICATE"
+            ]
+            empty_status = RunStatus.NEEDS_REVIEW if open_cases else RunStatus.NOTHING_TO_DO
+            if open_cases:
+                _append_trace(
+                    trace,
+                    run_id=run_id,
+                    stage="HARNESS",
+                    event_type="NO_CHANGES_WITH_OPEN_CASES",
+                    actor_id=principal.user_id,
+                    payload={"open_case_count": len(open_cases)},
+                )
             outcome = RunOutcome(
                 run_id=run_id,
-                status=RunStatus.NOTHING_TO_DO,
+                status=empty_status,
                 revision=plan.revision,
                 plan=plan,
                 cases=cases or [],
@@ -627,10 +644,14 @@ class ExecutionHarness:
                 trace=trace,
                 diff=[],
                 package_hash=None,
+                repairs=repairs,
+                unresolved_goals=[g.goal_id for g in scope.goals if g.required]
+                if open_cases
+                else [],
             )
             self._run_store.transition(
                 run_id,
-                RunStatus.NOTHING_TO_DO,
+                empty_status,
                 outcome,
                 branch_ids=list(scope.branch_ids),
             )

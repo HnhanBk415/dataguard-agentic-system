@@ -11,6 +11,7 @@ import type {
   HealthResponse,
   ImportSourceType,
   ImportUploadResponse,
+  IntakeSessionLive,
   PlanDiffResponse,
   RetryRunResponse,
   RuleValidationResponse,
@@ -45,6 +46,7 @@ import type {
   RunListResponse,
   SubmitIntakeResponse,
 } from "./planned";
+import { toIntakeSession } from "./intake";
 import { tokenStore } from "./tokenStore";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
@@ -286,22 +288,29 @@ export class DataGuardApiClient {
   }
 
   createIntakeSession(): Promise<IntakeSession> {
-    return this.request("/intake/sessions", { method: "POST" });
+    return this.request<IntakeSessionLive>("/intake/sessions", { method: "POST" }).then(toIntakeSession);
   }
 
   getIntakeSession(sessionId: string): Promise<IntakeSession> {
-    return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}`);
+    return this.request<IntakeSessionLive>(`/intake/sessions/${encodeURIComponent(sessionId)}`).then(toIntakeSession);
   }
 
   /** Text is the user's request; files travel as separate parts and are never merged into it. */
   sendIntakeMessage(sessionId: string, message: { text: string; files: File[]; optionId?: string; clientMessageId: string }): Promise<unknown> {
     const form = new FormData();
-    form.append("text", message.text);
+    form.append("content", message.text);
     // Same id on a resend, so a message whose reply was lost is not stored twice.
     form.append("client_message_id", message.clientMessageId);
-    if (message.optionId) form.append("option_id", message.optionId);
     message.files.forEach((f) => form.append("files", f));
     return this.request(`/intake/sessions/${encodeURIComponent(sessionId)}/messages`, { method: "POST", body: form });
+  }
+
+  /** Correct the sheet or header row of an attached file before it is submitted. */
+  updateIntakeFile(sessionId: string, fileId: string, change: { sheet?: string; header_row?: number }): Promise<IntakeSession> {
+    return this.request<IntakeSessionLive>(`/intake/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    }).then(toIntakeSession);
   }
 
   submitIntake(sessionId: string): Promise<SubmitIntakeResponse> {

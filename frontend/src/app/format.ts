@@ -1,3 +1,4 @@
+import { dataErrorText } from "./dataErrors";
 import { DataGuardApiError } from "../api/client";
 import type { ImportMetadataResponse, RowChange, RunStatus } from "../api/types";
 
@@ -192,7 +193,7 @@ export function describeError(err: unknown): { title: string; detail?: string; s
       case 410:
         return { title: "Mã mời đã hết hạn hoặc đã được dùng", detail: "Liên hệ quản trị viên để nhận mã mới.", status: 410 };
       case 422:
-        return { title: "Dữ liệu gửi lên chưa hợp lệ", detail: err.message, status: 422 };
+        return { title: "Dữ liệu gửi lên chưa hợp lệ", detail: dataErrorText(err.message), status: 422 };
       case 501:
         return {
           title: "Backend chưa mở endpoint này",

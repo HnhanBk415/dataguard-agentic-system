@@ -25,13 +25,24 @@ class FileSummary(StrictModel):
     source_type: Literal["csv", "xlsx", "sqlite"]
     file_sha256: str = Field(min_length=1)
     sheet: str | None = None
+    sheets: list[str] = Field(default_factory=list)  # every readable sheet or table
+    header_row: StrictInt | None = Field(default=None, ge=1)
     source_name: str = ""
     row_count: StrictInt = Field(ge=0)
+    size_bytes: StrictInt | None = Field(default=None, ge=0)
     period_start: str | None = None
     period_end: str | None = None
     branch_column: str | None = None
+    branch_ids: list[str] = Field(default_factory=list)  # verified server-side, never guessed
     detected_columns: list[str] = Field(default_factory=list)
     import_id: str | None = None
+
+
+class IntakeFileUpdate(StrictModel):
+    """Correct which sheet and row of a staged file are used."""
+
+    sheet: str | None = None
+    header_row: StrictInt | None = Field(default=None, ge=1, le=1000)
 
 
 class DraftRequest(StrictModel):
@@ -52,6 +63,7 @@ class IntakeMessage(StrictModel):
     content: str
     files: list[FileSummary] = Field(default_factory=list)
     suggested_replies: list[str] = Field(default_factory=list)
+    client_message_id: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -69,3 +81,15 @@ class IntakeSession(StrictModel):
     import_ids: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class IntakeSessionSummary(StrictModel):
+    """One saved conversation in the owner's history."""
+
+    session_id: str = Field(min_length=1)
+    title: str
+    updated_at: datetime
+
+
+class IntakeSessionListResponse(StrictModel):
+    items: list[IntakeSessionSummary] = Field(default_factory=list)

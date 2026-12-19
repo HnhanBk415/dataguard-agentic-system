@@ -262,12 +262,7 @@ def plan_detail(revision: int, view: RunView = Depends(run_view)):
             elapsed_ms=d.smt_result.elapsed_ms,
         )
         if d.smt_result
-        else dict(
-            result="UNSAT",
-            counterexample=None,
-            reason="Không có mở rộng đặc quyền ngoài phạm vi được cấp.",
-            elapsed_ms=0,
-        )
+        else None  # the solver did not run for this plan; never report a verdict for it
     )
     layers_block = (
         [layer.model_dump(mode="json") for layer in d.layers]

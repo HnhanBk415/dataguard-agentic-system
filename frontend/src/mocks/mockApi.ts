@@ -96,6 +96,10 @@ export function createMockApi(): ApiLike {
       chats.receive(s, message);
       return delay({}, 400);
     },
+    updateIntakeFile: (id) => {
+      const s = chats.get(id);
+      return s ? delay(s) : notFound();
+    },
     submitIntake: (id) => {
       const s = chats.get(id);
       if (!s) return notFound();

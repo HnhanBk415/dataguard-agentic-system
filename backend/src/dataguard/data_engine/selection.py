@@ -31,7 +31,6 @@ def resolve_selection(
     """Only trusted metadata and evidence are written. No external calls in this transaction."""
     if len(ids) != len(set(ids)) or len(ids) > 32 or not set(branches) <= set(principal.branch_ids):
         raise ValueError("Invalid selection")
-    scoped = principal.model_copy(update={"branch_ids": branches})
     sources, locators, orders, payments, settlements = [], {}, {}, {}, []
     refs = defaultdict(list)
     params = dict(
@@ -43,10 +42,12 @@ def resolve_selection(
     db.execute("BEGIN IMMEDIATE")
     with db:
         for iid in sorted(ids):
-            source = scoped_import(db, scoped, iid)
+            # The caller must cover every branch in the file; the row query below then keeps
+            # only the branches this run asked for.
+            source = scoped_import(db, principal, iid)
             if not source or source["mapping_status"] != "confirmed":
                 raise ValueError("Unavailable import")
-            mapping = read_mapping(db, iid, scoped).mapping
+            mapping = read_mapping(db, iid, principal).mapping
             receipt = db.execute(
                 "SELECT * FROM import_receipts WHERE import_id=?", (iid,)
             ).fetchone()

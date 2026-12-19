@@ -54,3 +54,118 @@ for (const [end, next] of [["2026-11-30", "2026-12-01"], ["2024-02-29", "2024-03
     });
   });
 }
+
+test("files sent in the chat go through mapping, run, approval and commit", async ({ page }) => {
+  test.setTimeout(90_000);
+  page.on("pageerror", (err) => {
+    throw err;
+  });
+  const missing: string[] = [];
+  page.on("response", (r) => {
+    if ([404, 405, 501].includes(r.status())) missing.push(`${r.status()} ${r.url()}`);
+  });
+  const raw = "../datasets/minimart_001/raw/";
+  const submit = page.getByRole("button", { name: "Nạp dữ liệu", exact: true });
+  await login(page, "/imports/new");
+  const box = page.getByLabel("Tin nhắn", { exact: true });
+  await box.fill("Đối soát chi nhánh A ngày 9/12");
+  await box.press("Enter");
+  await expect(page.locator(".chat__bubble")).toHaveText("Đối soát chi nhánh A ngày 9/12");
+  await expect(submit).toBeDisabled();
+
+  // The conversation is saved: it is listed, and it opens again after leaving it.
+  await page.getByRole("button", { name: "Chat mới" }).click();
+  await expect(page.locator(".chat__bubble")).toHaveCount(0);
+  await page.getByRole("link", { name: /Đối soát chi nhánh A ngày 9/ }).click();
+  await expect(page.locator(".chat__bubble")).toHaveText("Đối soát chi nhánh A ngày 9/12");
+
+  // A branch outside the user's scope is refused with a reason, and the message can be corrected.
+  const outside = "order_id,branch_id\nZ1,C\n";
+  await page.getByLabel("Chọn tệp").setInputFiles({ name: "branch_c.csv", mimeType: "text/csv", buffer: Buffer.from(outside) });
+  await page.getByRole("button", { name: "Gửi", exact: true }).click();
+  await expect(page.getByText("Tệp có chi nhánh ngoài quyền của bạn")).toBeVisible();
+  await page.getByRole("button", { name: "Bỏ tệp branch_c.csv" }).click();
+
+  await page.getByLabel("Chọn tệp").setInputFiles([`${raw}don_hang_pos.csv`, `${raw}sao_ke_ngan_hang.csv`, `${raw}bang_ke_quyet_toan.csv`]);
+  await page.getByRole("button", { name: "Gửi", exact: true }).click();
+  await expect(page.getByText("A, B · từ cột ma_chi_nhanh")).toBeVisible();
+  await page.getByRole("button", { name: "Hai hệ thống độc lập" }).click();
+  await expect(page.locator(".chat__bubble").last()).toHaveText("Hai hệ thống độc lập");
+  await expect(page.locator(".chat__part").first()).toContainText("Chờ nạp");
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "Lịch sử nạp" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "don_hang_pos.csv" })).toBeVisible();
+
+  const signOut = () => page.getByRole("button", { name: "Đăng xuất" }).click();
+  await signOut();
+  await login(page, "/imports?view=mapping", "admin");
+  for (const [file, entity, rows] of [["don_hang_pos.csv", "orders", 5], ["sao_ke_ngan_hang.csv", "payments", 3], ["bang_ke_quyet_toan.csv", "settlement_records", 3]]) {
+    await page.goto("/#/imports?view=mapping");
+    await page.getByRole("cell", { name: String(file) }).click();
+    await page.getByLabel("Bảng chuẩn").selectOption(String(entity));
+    await expect(page.getByText("M101").or(page.getByText("MM-TXN-100")).first()).toBeVisible();
+    await page.getByRole("button", { name: "Xác nhận mapping" }).click();
+    await expect(page.getByText(`${rows} dòng đã vào bảng`)).toBeVisible();
+  }
+
+  // The files also hold branch B; this run asks for branch A only.
+  await signOut();
+  await login(page, "/runs/new");
+  for (const file of ["don_hang_pos", "sao_ke_ngan_hang", "bang_ke_quyet_toan"]) await page.getByLabel(new RegExp(file)).check();
+  await page.getByLabel("Yêu cầu cho agent").fill("Đối soát chi nhánh A ngày 9/12");
+  await page.getByLabel("Từ ngày").fill("2026-12-09");
+  await page.getByLabel("Đến hết ngày").fill("2026-12-09");
+  await page.getByRole("button", { name: "Tạo run", exact: true }).click();
+  await expect(page).toHaveURL(/#\/runs\/RUN-/);
+  const run = new URL(page.url()).hash.slice(1);
+  await expect(page.getByText("Chờ duyệt").first()).toBeVisible();
+
+  await signOut();
+  await login(page, `${run}/approval`, "manager_a");
+  await page.getByRole("button", { name: "Duyệt gói này" }).click();
+  await page.getByRole("button", { name: "Ghi sổ", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ghi sổ", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Biên nhận" })).toBeVisible();
+  await expect(page.getByText("800.000").first()).toBeVisible();
+  expect(missing).toEqual([]);
+});
+
+test("a Vietnamese report is confirmed only after the unclear parts are chosen", async ({ page }) => {
+  page.on("pageerror", (err) => {
+    throw err;
+  });
+  const report = ["Báo cáo bán hàng", "", "Mã đơn;Chi nhánh;Ngày đặt;Tổng tiền;Trạng thái", "V1;A;05/12/2026;250.000đ;Đã thanh toán", "V2;A;09/12/2026;1.200.000;Ghi nợ", "Tổng cộng;;;1.450.000;"].join("\n");
+  const attach = (name: string, text: string) => page.getByLabel("Chọn tệp").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  const send = () => page.getByRole("button", { name: "Gửi", exact: true }).click();
+  await login(page, "/imports/new");
+  await attach("viec_lam.csv", "Công ty;Vị trí\nX;Y\n");
+  await send();
+  await expect(page.getByText("không có dữ liệu đơn hàng, giao dịch hoặc quyết toán")).toBeVisible();
+  await page.getByRole("button", { name: "Bỏ tệp viec_lam.csv" }).click();
+
+  await attach("bao_cao.csv", report);
+  await send();
+  const header = page.getByLabel("Dòng tên cột của bao_cao.csv");
+  await expect(header).toHaveValue("3");
+  await header.fill("4");
+  await page.getByRole("button", { name: "Đổi", exact: true }).click();
+  await expect(page.getByText("Vẫn dùng lựa chọn cũ")).toBeVisible();
+  await page.getByRole("button", { name: "Nạp dữ liệu", exact: true }).click();
+  await expect(page.getByText("Chờ admin xác nhận", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Đăng xuất" }).click();
+  await login(page, "/imports?view=mapping", "admin");
+  await page.getByRole("cell", { name: "bao_cao.csv" }).click();
+  await page.getByLabel("Bảng chuẩn").selectOption("orders");
+  const confirm = page.getByRole("button", { name: "Xác nhận mapping" });
+  await expect(page.getByText("Chưa rõ thứ tự ngày và tháng")).toBeVisible();
+  await expect(page.getByLabel("Số tiền", { exact: true })).toHaveValue("dot");
+  await expect(page.getByLabel("Trạng thái “Đã thanh toán”")).toHaveValue("Paid");
+  await page.getByLabel("Ngày", { exact: true }).selectOption("dmy");
+  await page.getByLabel("Trạng thái “Ghi nợ”").selectOption("Pending");
+  await page.getByText("mọi số tiền là VND").click();
+  await expect(confirm).toBeDisabled();
+  await page.getByText("Bỏ qua dòng tổng cộng (dòng 6)").click();
+  await confirm.click();
+  await expect(page.getByText(/2 dòng đã vào bảng/)).toBeVisible();
+});

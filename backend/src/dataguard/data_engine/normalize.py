@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+from dataguard.core.values import ValueRules
+
 from .fingerprint import payment_identity
+from .values import STATUSES, read_amount, read_date, read_status
 
 Entity = Literal["orders", "payments", "settlement_records"]
 _FIELDS = {
@@ -31,19 +34,16 @@ _FIELDS = {
         "branch_id",
     ),
 }
-_STATUSES = {
-    "payment_status": {"Pending", "Partial", "Paid", "Review", "Reversed"},
-    "effective_status": {"Confirmed", "Pending", "Reversed"},
-}
 
 
 class NormalizationError(ValueError):
     """A field-specific validation error that does not expose source values."""
 
-    def __init__(self, field: str, code: str) -> None:
+    def __init__(self, field: str, code: str, row: int | None = None) -> None:
         self.field = field
         self.code = code
-        super().__init__(f"{field}: {code}")
+        self.row = row
+        super().__init__(f"{f'row {row}, ' if row else ''}{field}: {code}")
 
 
 def normalize_id(value: str) -> str:
@@ -81,36 +81,45 @@ def normalize_row(
     mapping: Mapping[str, str],
     *,
     known_branches: Iterable[str],
+    rules: ValueRules | None = None,
 ) -> dict[str, str | int]:
     """Convert one row using a confirmed canonical-field to source-column mapping."""
     if entity not in _FIELDS:
         raise ValueError("unsupported entity")
+    rules = rules or ValueRules()
     fields = _FIELDS[entity]
+    assumed = (
+        {"currency": rules.default_currency}
+        if rules.default_currency and "currency" in fields and "currency" not in mapping
+        else {}
+    )
     if set(mapping) - set(fields) - {"reference_note"}:
         raise ValueError("unknown canonical mapping field")
-    if not set(fields).issubset(mapping) or len(set(mapping.values())) != len(mapping):
+    if not set(fields) <= {*mapping, *assumed} or len(set(mapping.values())) != len(mapping):
         raise ValueError("incomplete or duplicate column mapping")
     branches = {normalize_id(branch) for branch in known_branches}
     result: dict[str, str | int] = {}
     for field in fields:
         try:
-            raw = values[mapping[field]]
+            raw = assumed[field] if field in assumed else values[mapping[field]]
             if field == "amount_vnd":
-                value: str | int = normalize_amount(raw)
+                value: str | int = normalize_amount(read_amount(raw, rules.amount_format))
                 if entity == "settlement_records" and value == 0:
                     raise ValueError("settlement amount must be positive")
             elif field in {"occurred_at", "order_date"}:
-                value = normalize_timestamp(raw)
+                value = normalize_timestamp(read_date(raw, rules.date_format))
             else:
+                if field in STATUSES:
+                    raw = read_status(raw, rules.status_map)
                 value = normalize_id(raw)
                 if field in {"branch_id", "branch_scope"} and value not in branches:
                     raise ValueError("unknown branch")
                 if field == "currency" and value != "VND":
                     raise ValueError("unsupported currency")
-                if field in _STATUSES and value not in _STATUSES[field]:
+                if field in STATUSES and value not in STATUSES[field]:
                     raise ValueError("invalid status")
             result[field] = value
-        except (KeyError, TypeError, ValueError) as exc:
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise NormalizationError(field, "INVALID_OR_MISSING") from exc
     return result
 

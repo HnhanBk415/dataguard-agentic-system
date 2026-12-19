@@ -161,3 +161,21 @@ def test_three_sources_to_report(workspace, monkeypatch,fault):
     assert c.get(run + "/report/files/execution_plan.json", headers=req).status_code == 200
     assert c.get("/api/v1/dashboard/summary", headers=req).json()["runs_awaiting_approval"] == 0
     assert c.get("/api/v1/activity", headers=req).json()["items"]
+
+
+def test_empty_plan_with_open_cases_needs_review(workspace, monkeypatch):
+    c, _, req, _, _ = workspace
+    llm = FakeLLMClient([LLMPlanProposal(actions=[])])
+    monkeypatch.setattr("dataguard.api.routers.runs.create_llm_client", lambda _: llm)
+    payload = dict(
+        query="Doi soat chi nhanh A",
+        branch_ids=["A"],
+        date_start="2026-12-09T00:00:00+07:00",
+        date_end_exclusive="2026-12-10T00:00:00+07:00",
+    )
+    run = c.post("/api/v1/runs", headers=req, json=payload).json()
+    detail = c.get("/api/v1/runs/" + run["run_id"], headers=req).json()
+    assert detail["status"] == "NEEDS_REVIEW"
+    assert detail["cases"] and detail["unresolved_goals"]
+    assert detail["package_hash"] is None
+    assert detail["trace"][-1]["event_type"] == "NO_CHANGES_WITH_OPEN_CASES"
