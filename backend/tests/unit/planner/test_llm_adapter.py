@@ -6,7 +6,10 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
+from google import genai
+from google.genai import types
 from pydantic import Field, StrictInt
 from tests.fixtures.fake_llm import FakeLLMClient
 
@@ -20,6 +23,7 @@ from dataguard.planner.llm import (
     LLMRequest,
     create_llm_client,
 )
+from dataguard.planner.prompts import LLMPlanProposal
 
 
 class _SamplePlanProposal(StrictModel):
@@ -170,3 +174,26 @@ def test_fake_llm_client_is_explicitly_test_only_and_validates_strictly() -> Non
     assert meta.is_test_double is True
     assert meta.provider == "fake_test_only"
     assert meta.attempts == 2
+
+
+def test_real_sdk_sends_a_plan_schema_the_developer_api_accepts() -> None:
+    """Only the network is replaced: the SDK itself refuses or rewrites unsupported schemas."""
+    sent: list[dict[str, Any]] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        part = {"text": '{"actions": []}'}
+        return httpx.Response(
+            200, json={"candidates": [{"content": {"role": "model", "parts": [part]}}]}
+        )
+
+    sdk = genai.Client(
+        api_key="test-key-only",
+        http_options=types.HttpOptions(client_args={"transport": httpx.MockTransport(reply)}),
+    )
+    client = GeminiLLMClient(api_key="test-key-only", sdk_client=sdk)
+    proposal, _ = client.generate_structured(_sample_request(), LLMPlanProposal)
+    assert proposal.actions == []
+    config = sent[0]["generationConfig"]
+    assert "responseSchema" not in config
+    assert config["responseJsonSchema"] == LLMPlanProposal.model_json_schema()

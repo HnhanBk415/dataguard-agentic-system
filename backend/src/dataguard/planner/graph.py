@@ -474,6 +474,7 @@ def build_planner_graph(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.0,
+            timeout_seconds=60,  # a full plan takes a fast model about 20 seconds
             max_output_tokens=16384,  # a plan may hold as many actions as the policy allows
             max_retries=1,
         )
