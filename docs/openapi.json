@@ -459,6 +459,12 @@
       "CaseCandidatesResponse": {
         "additionalProperties": false,
         "properties": {
+          "amount_vnd": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Amount Vnd",
+            "type": "integer"
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/MatchCandidateItem"
@@ -469,6 +475,12 @@
           "case_id": {
             "title": "Case Id",
             "type": "string"
+          },
+          "expected_version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
           },
           "run_id": {
             "title": "Run Id",
@@ -2807,6 +2819,17 @@
             "title": "Description",
             "type": "string"
           },
+          "expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression"
+          },
           "expression_ast": {
             "anyOf": [
               {
@@ -3335,7 +3358,7 @@
         "type": "object"
       },
       "RunStatus": {
-        "description": "Twelve canonical run lifecycle states (IMPLEMENTATION_PLAN §4).",
+        "description": "Twelve canonical run lifecycle states (IMPLEMENTATION_PLAN \u00a74).",
         "enum": [
           "PREPARING",
           "AWAITING_APPROVAL",
@@ -4060,7 +4083,7 @@
     }
   },
   "info": {
-    "description": "Policy-Aware, Simulation-First and Self-Recovering AI Agent for Business Data Reconciliation and Safe Remediation (Plan v6.0 — BE-01A Foundation Checkpoint).",
+    "description": "Policy-Aware, Simulation-First and Self-Recovering AI Agent for Business Data Reconciliation and Safe Remediation (Plan v6.0 \u2014 BE-01A Foundation Checkpoint).",
     "title": "DataGuard Agentic System API",
     "version": "0.1.0-foundation"
   },

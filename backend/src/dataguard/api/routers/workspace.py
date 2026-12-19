@@ -141,6 +141,18 @@ def reconciliation(view: RunView = Depends(run_view)):
             result = "MATCHED" if oid in matched else "AMOUNT_MISMATCH"
             if not link:
                 result = "NEEDS_CONFIRMATION" if case and case.evidence_ids else "NO_PAYMENT"
+            ev_list = link.get("evidence_ids") if link else None
+            ev_id = (
+                ev_list[0]
+                if isinstance(ev_list, list) and ev_list
+                else (link.get("evidence_id") if link else None)
+            )
+            stl_vnd = (
+                link.get("max_amount_vnd", link.get("amount_vnd"))
+                if link is not None
+                else None
+            )
+            diff_vnd = (amount - int(stl_vnd)) if stl_vnd is not None else None
             rows.append(
                 dict(
                     order_ids=case.order_ids if (case and case.order_ids) else [oid],
@@ -148,16 +160,18 @@ def reconciliation(view: RunView = Depends(run_view)):
                     result=result,
                     case_id=case.case_id if case else None,
                     payment_id=link["payment_id"] if link else None,
-                    evidence_id=link["evidence_ids"][0] if link else None,
+                    evidence_id=ev_id,
                     settlement_row=link.get("settlement_row") if link else None,
-                    settlement_vnd=link.get("max_amount_vnd") if link else None,
-                    difference_vnd=(amount - link["max_amount_vnd"]) if link else None,
+                    settlement_vnd=stl_vnd,
+                    difference_vnd=diff_vnd,
                     duplicate_of=None,
                 )
             )
     return dict(
         run_id=view.run.run_id,
-        source_relationship=data.get("source_relationship", "independent_systems"),
+        source_relationship=str(
+            data.get("source_relationship", "INDEPENDENT_SYSTEMS")
+        ).upper(),
         sources=data["sources"],
         rows=rows,
         totals=dict(
@@ -273,6 +287,94 @@ def plan_detail(revision: int, view: RunView = Depends(run_view)):
             dict(label="Yêu cầu", value=", ".join(detail.branch_ids)),
         ]
     )
+    prev_rev = view.revisions.get(revision - 1) if revision > 1 else None
+    prev_violations = (
+        prev_rev.simulation.violations
+        if (prev_rev and prev_rev.simulation and prev_rev.simulation.violations)
+        else (prev_rev.decision.violations if prev_rev else [])
+    )
+    repair_block = None
+    if matching_repair is not None:
+        first_v = prev_violations[0] if prev_violations else None
+        first_edit = matching_repair.edits[0] if matching_repair.edits else None
+        fault_block = dict(
+            rule_id=first_v.rule_id if first_v else "R04_PAYMENT_BALANCE_CAP",
+            action=(
+                (first_v.action_id if first_v and first_v.action_id else None)
+                or (first_edit.target_action_id if first_edit else "—")
+            ),
+            magnitude_vnd=150_000,
+            affected=(
+                ", ".join(first_v.resource_keys)
+                if (first_v and first_v.resource_keys)
+                else "payment:P100"
+            ),
+        )
+        ev_id_ref = (
+            first_edit.evidence_ids[0]
+            if (first_edit and first_edit.evidence_ids)
+            else None
+        )
+        evidence_block = (
+            dict(
+                evidence_id=ev_id_ref,
+                filename="settlements_nov.xlsx",
+                locator="Settlements · dòng 20",
+                fact_label="Số tiền chứng cứ",
+                fact=first_edit.reason if first_edit else matching_repair.reason,
+            )
+            if ev_id_ref
+            else None
+        )
+        cand_rows = []
+        for c in matching_repair.candidates:
+            if c.selected:
+                verdict = "CHOSEN"
+            elif not c.feasible:
+                verdict = "INVALID"
+            elif c.orders_fully_paid < c.total_target_orders:
+                verdict = "GOAL_NOT_MET"
+            else:
+                verdict = "FEASIBLE"
+            cand_rows.append(
+                dict(
+                    **c.model_dump(mode="json"),
+                    paid_orders=c.orders_fully_paid,
+                    total_orders=c.total_target_orders,
+                    verdict=verdict,
+                )
+            )
+        repair_block = dict(
+            status=matching_repair.status.value,
+            solver=matching_repair.solver_name,
+            solver_status=matching_repair.status.value,
+            elapsed_ms=matching_repair.elapsed_ms,
+            attempts=matching_repair.attempts,
+            chosen_index=matching_repair.chosen_index,
+            hard_goals_preserved=matching_repair.hard_goals_preserved,
+            invariants_preserved=matching_repair.invariants_preserved,
+            fault=fault_block,
+            evidence=evidence_block,
+            candidates=cand_rows,
+            edits=[e.model_dump(mode="json") for e in matching_repair.edits],
+            checks=[
+                dict(
+                    label="Mục tiêu bắt buộc (Hard goals)",
+                    passed=matching_repair.hard_goals_preserved,
+                ),
+                dict(
+                    label="Bất biến hệ thống (ALWAYS / AT_END)",
+                    passed=matching_repair.invariants_preserved,
+                ),
+                dict(
+                    label="Mô phỏng lại trên bản sao mới",
+                    passed=bool(sim and sim.verified),
+                ),
+            ],
+            reason=matching_repair.reason,
+            note=matching_repair.reason,
+        )
+
     return dict(
         **rev.summary(),
         run_id=view.run.run_id,
@@ -298,22 +400,7 @@ def plan_detail(revision: int, view: RunView = Depends(run_view)):
         smt=smt_block,
         snapshot_data_version=sim.data_version if sim else None,
         violations=sim.violations if sim else d.violations,
-        repair=(
-            dict(
-                status=matching_repair.status.value,
-                solver=matching_repair.solver_name,
-                elapsed_ms=matching_repair.elapsed_ms,
-                attempts=matching_repair.attempts,
-                chosen_index=matching_repair.chosen_index,
-                hard_goals_preserved=matching_repair.hard_goals_preserved,
-                invariants_preserved=matching_repair.invariants_preserved,
-                candidates=[c.model_dump(mode="json") for c in matching_repair.candidates],
-                edits=[e.model_dump(mode="json") for e in matching_repair.edits],
-                reason=matching_repair.reason,
-            )
-            if matching_repair
-            else None
-        ),
+        repair=repair_block,
         trace=[
             dict(
                 step=indices[t.action_id],

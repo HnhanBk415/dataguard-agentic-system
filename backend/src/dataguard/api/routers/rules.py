@@ -34,14 +34,15 @@ def validate_rule(
 
     ast_dict = payload.expression_ast
     if ast_dict is None:
-        if not payload.expression_text:
+        expr_text = payload.expression_text or payload.expression
+        if not expr_text:
             return RuleValidationResponse(
                 valid=False,
                 activated=False,
-                errors=["Either expression_ast or expression_text must be provided."],
+                errors=["Either expression_ast, expression_text, or expression must be provided."],
             )
         try:
-            ast_dict = parse_rule_expression_text(payload.expression_text)
+            ast_dict = parse_rule_expression_text(expr_text)
         except ValueError as exc:
             return RuleValidationResponse(
                 valid=False,

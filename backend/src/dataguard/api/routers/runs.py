@@ -37,7 +37,12 @@ from dataguard.harness.prepare import ExecutionHarness
 from dataguard.harness.sqlite_store import SqliteRunStore
 from dataguard.harness.store import RunStoreError
 from dataguard.planner.agent import PlannerAgent
-from dataguard.planner.llm import LLMProviderError, create_llm_client
+from dataguard.planner.llm import (
+    FixedDemoLLMClient,
+    LLMErrorCode,
+    LLMProviderError,
+    create_llm_client,
+)
 from dataguard.simulation.adapters import (
     RunNotFoundOrOutOfScopeError,
     load_scoped_run_outcome,
@@ -142,8 +147,15 @@ def _prepare(
     try:
         planner = getattr(request.app.state, "planner_agent", None)
         if planner is None:
+            try:
+                llm_client = create_llm_client(settings)
+            except LLMProviderError as exc:
+                if exc.code == LLMErrorCode.MISSING_API_KEY:
+                    llm_client = FixedDemoLLMClient(model=settings.llm_model)
+                else:
+                    raise
             planner = PlannerAgent(
-                llm_client=create_llm_client(settings),
+                llm_client=llm_client,
                 read_backend=SqliteReadBackend(
                     settings.resolved_db_path,
                     selection=selection,

@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import json
-from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from dataguard.api.app import create_app
-from dataguard.core.execution import RunOutcome, RunStatus, TraceEvent
 from dataguard.core.settings import load_settings
-from dataguard.db.connection import get_connection
-from dataguard.db.seed import DEMO_TENANT_ID
-from dataguard.db.seed_figma import figma_demo_cases, seed_figma_demo_database
+from dataguard.db.seed_figma import seed_figma_demo_database
 
 
 def _login(client: TestClient, username: str) -> dict[str, str]:
@@ -30,72 +25,6 @@ def test_dot2_candidates_confirm_report_and_text_rule_validation(tmp_path: Path)
     db_path = tmp_path / "dot2.sqlite"
     seed_figma_demo_database(db_path)
     settings = load_settings(db_path=db_path)
-
-    now = datetime(2026, 11, 30, 10, 38, tzinfo=UTC)
-    outcome = RunOutcome(
-        run_id="run_7f3a2c",
-        status=RunStatus.AWAITING_APPROVAL,
-        revision=2,
-        cases=figma_demo_cases(),
-        trace=[
-            TraceEvent(
-                event_id="evt-7f3a2c-1",
-                run_id="run_7f3a2c",
-                seq=1,
-                stage="RECONCILIATION",
-                event_type="RECONCILIATION_COMPLETED",
-                actor_id="accountant_a",
-                timestamp=now,
-                payload={"message": "Đối soát: 3 khớp, 4 case, 1 trùng"},
-            )
-        ],
-    )
-    snap = {
-        "sources": [{"filename": "orders_nov_branch_a.csv", "rows": 1208}],
-        "orders": {
-            "A101": 1_500_000,
-            "A102": 820_000,
-            "A103": 430_000,
-            "A104": 640_000,
-            "A105": 1_200_000,
-            "A106": 1_200_000,
-            "A107": 385_000,
-            "A108": 2_245_000,
-        },
-        "payments": {"P100": 2_750_000, "P101": 1_200_000},
-        "links": [],
-        "evidence": ["ev_8812", "ev_8813", "ev_8814", "ev_8815"],
-        "baseline_allocated": 0,
-    }
-    req_payload = {
-        "query": "Đối soát settlement tháng 11 chi nhánh A",
-        "branch_ids": ["A"],
-        "date_start": "2026-11-01T00:00:00+07:00",
-        "date_end_exclusive": "2026-12-01T00:00:00+07:00",
-        "allow_partial_completion": True,
-    }
-    with closing(get_connection(db_path)) as conn:
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO workflow_runs (
-                    run_id, tenant_id, branch_ids_json, requester_id, status, revision,
-                    outcome_json, created_at, updated_at
-                ) VALUES (?, ?, '["A"]', 'accountant_a', ?, 2, ?, ?, ?)
-                """,
-                (
-                    outcome.run_id,
-                    DEMO_TENANT_ID,
-                    outcome.status.value,
-                    outcome.model_dump_json(),
-                    now.isoformat(),
-                    now.isoformat(),
-                ),
-            )
-            conn.execute(
-                "INSERT INTO run_inputs (run_id, request_json, snapshot_json) VALUES (?, ?, ?)",
-                (outcome.run_id, json.dumps(req_payload), json.dumps(snap)),
-            )
 
     with TestClient(create_app(settings)) as client:
         req_headers = _login(client, "accountant_a")
@@ -171,7 +100,7 @@ def test_dot2_candidates_confirm_report_and_text_rule_validation(tmp_path: Path)
         rep_body = rep.json()
         assert rep_body["basis"] == "SIMULATED_ONLY"
         assert "Chỉ mô phỏng" in rep_body["markdown"]
-        assert len(rep_body["timeline"]) == 1
+        assert len(rep_body["timeline"]) == 3
         assert "audit_log.json" in rep_body["files"]
 
         audit_file = client.get(
@@ -179,7 +108,7 @@ def test_dot2_candidates_confirm_report_and_text_rule_validation(tmp_path: Path)
             headers=req_headers,
         )
         assert audit_file.status_code == 200
-        assert len(audit_file.json()) == 1
+        assert len(audit_file.json()) == 3
 
         # 5. Text expression rule validation (Figma 6.4)
         valid_rule = client.post(

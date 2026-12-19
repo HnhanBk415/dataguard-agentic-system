@@ -95,9 +95,12 @@ def get_case_candidates(
                     version=int(row["row_version"]),
                 )
             )
+    expected_version = max((c.version for c in candidates), default=1)
     return CaseCandidatesResponse(
         run_id=view.run.run_id,
         case_id=case_id,
+        amount_vnd=case.amount_vnd,
+        expected_version=expected_version,
         candidates=candidates,
     )
 
