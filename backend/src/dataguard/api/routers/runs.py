@@ -247,14 +247,21 @@ def get_run(view: RunView = Depends(run_view)) -> RunDetailResponse:
 def retry_run(
     request: Request,
     view: RunView = Depends(run_view),
-    principal: Principal = Depends(require_roles(Role.REQUESTER)),
+    principal: Principal = Depends(require_principal),
     settings: AppSettings = Depends(get_settings),
     policy_service: PolicyService = Depends(get_policy_service),
     simulation_service: SimulationService = Depends(get_simulation_service),
     execution_service: ExecutionService = Depends(get_execution_service),
 ) -> RetryRunResponse:
-    if view.record.requester_id != principal.user_id:
-        raise HTTPException(403, "Only the original requester can replan.")
+    is_requester = (
+        Role.REQUESTER in principal.roles and view.record.requester_id == principal.user_id
+    )
+    is_drift_approver = (
+        view.run.status == RunStatus.DRIFTED
+        and any(r in (Role.APPROVER, Role.ADMIN) for r in principal.roles)
+    )
+    if not (is_requester or is_drift_approver):
+        raise HTTPException(403, "Caller is not authorized to retry this run.")
     if not view.payload or view.run.status not in (
         RunStatus.DRIFTED,
         RunStatus.NEEDS_REVIEW,

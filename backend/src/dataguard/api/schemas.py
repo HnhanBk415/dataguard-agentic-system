@@ -139,7 +139,8 @@ class RuleValidationRequest(StrictModel):
     rule_id: str = Field(min_length=1)
     timing: Literal["ALWAYS", "AT_END"]
     severity: Literal["HARD", "SOFT"]
-    expression_ast: dict[str, Any]
+    expression_ast: dict[str, Any] | None = None
+    expression_text: str | None = None
     description: str = Field(min_length=1)
 
 
@@ -228,6 +229,21 @@ class RunEvidenceResponse(StrictModel):
     evidence: Evidence
 
 
+class MatchCandidateItem(StrictModel):
+    candidate_id: str = Field(min_length=1)
+    order_id: str = Field(min_length=1)
+    payment_id: str | None = None
+    amount_vnd: StrictInt = Field(ge=0)
+    reason: str = Field(min_length=1)
+    version: StrictInt = Field(ge=1)
+
+
+class CaseCandidatesResponse(StrictModel):
+    run_id: str
+    case_id: str
+    candidates: list[MatchCandidateItem] = Field(default_factory=list)
+
+
 class ConfirmMatchRequest(StrictModel):
     candidate_id: str = Field(min_length=1)
     decision: Literal["confirm", "reject"]
@@ -257,10 +273,25 @@ class ApprovalDecisionResponse(StrictModel):
     approved: bool
     approver_id: str
     decided_at: datetime
+    expires_at: datetime | None = None
 
 
 class CommitRunRequest(StrictModel):
     package_hash: str = Field(min_length=1)
+
+
+class DriftFieldChange(StrictModel):
+    table: str = Field(min_length=1)
+    pk: str = ""
+    field: str = Field(min_length=1)
+    at_approval: Any = None
+    current: Any = None
+
+
+class CommitStepItem(StrictModel):
+    step: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    passed: bool = True
 
 
 class CommitRunResponse(StrictModel):
@@ -270,6 +301,8 @@ class CommitRunResponse(StrictModel):
     drift_detected: bool = False
     rolled_back: bool = False
     reason: str | None = None
+    commit_steps: list[CommitStepItem] = Field(default_factory=list)
+    drift_changes: list[DriftFieldChange] = Field(default_factory=list)
 
 
 # --- Plan Diff (BE3 S2) ---
@@ -282,6 +315,13 @@ class PlanDiffResponse(StrictModel):
 
 
 # --- Report (BE1 S2) ---
+class ReportTimelineItem(StrictModel):
+    at: datetime
+    actor: str = Field(min_length=1)
+    stage: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+
+
 class ReportResponse(StrictModel):
     run_id: str
     format: Literal["json", "markdown"]
@@ -297,6 +337,7 @@ class ReportResponse(StrictModel):
     branch_ids: list[str] = Field(default_factory=list)
     plan_revision: int | None = None
     files: list[str] = Field(default_factory=list)
+    timeline: list[ReportTimelineItem] = Field(default_factory=list)
 
 
 # --- Audit (BE2 S2) ---

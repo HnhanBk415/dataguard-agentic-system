@@ -33,7 +33,7 @@ from dataguard.policy import DefaultPolicyService, load_business_rules_registry
 if TYPE_CHECKING:
     from dataguard.identity.session import SessionManager
 
-DEFAULT_APPROVAL_TTL_MINUTES = 60
+DEFAULT_APPROVAL_TTL_MINUTES = 720
 
 
 def acquire_immediate_connection(

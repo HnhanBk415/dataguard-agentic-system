@@ -152,6 +152,18 @@
             "title": "Decided At",
             "type": "string"
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "package_hash": {
             "title": "Package Hash",
             "type": "string"
@@ -344,6 +356,32 @@
         "title": "Capability",
         "type": "object"
       },
+      "CaseCandidatesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/MatchCandidateItem"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "case_id"
+        ],
+        "title": "CaseCandidatesResponse",
+        "type": "object"
+      },
       "ColumnMappingProposal": {
         "additionalProperties": false,
         "properties": {
@@ -469,6 +507,20 @@
       "CommitRunResponse": {
         "additionalProperties": false,
         "properties": {
+          "commit_steps": {
+            "items": {
+              "$ref": "#/components/schemas/CommitStepItem"
+            },
+            "title": "Commit Steps",
+            "type": "array"
+          },
+          "drift_changes": {
+            "items": {
+              "$ref": "#/components/schemas/DriftFieldChange"
+            },
+            "title": "Drift Changes",
+            "type": "array"
+          },
           "drift_detected": {
             "default": false,
             "title": "Drift Detected",
@@ -513,6 +565,32 @@
           "status"
         ],
         "title": "CommitRunResponse",
+        "type": "object"
+      },
+      "CommitStepItem": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "passed": {
+            "default": true,
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "step": {
+            "minLength": 1,
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "label"
+        ],
+        "title": "CommitStepItem",
         "type": "object"
       },
       "ConfirmMappingRequest": {
@@ -842,6 +920,38 @@
           "status"
         ],
         "title": "DiscrepancyCaseSummary",
+        "type": "object"
+      },
+      "DriftFieldChange": {
+        "additionalProperties": false,
+        "properties": {
+          "at_approval": {
+            "title": "At Approval"
+          },
+          "current": {
+            "title": "Current"
+          },
+          "field": {
+            "minLength": 1,
+            "title": "Field",
+            "type": "string"
+          },
+          "pk": {
+            "default": "",
+            "title": "Pk",
+            "type": "string"
+          },
+          "table": {
+            "minLength": 1,
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "field"
+        ],
+        "title": "DriftFieldChange",
         "type": "object"
       },
       "EditOp": {
@@ -1400,6 +1510,56 @@
         "title": "ImportUploadResponse",
         "type": "object"
       },
+      "MatchCandidateItem": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_vnd": {
+            "minimum": 0.0,
+            "title": "Amount Vnd",
+            "type": "integer"
+          },
+          "candidate_id": {
+            "minLength": 1,
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "order_id": {
+            "minLength": 1,
+            "title": "Order Id",
+            "type": "string"
+          },
+          "payment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Id"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "order_id",
+          "amount_vnd",
+          "reason",
+          "version"
+        ],
+        "title": "MatchCandidateItem",
+        "type": "object"
+      },
       "Plan": {
         "additionalProperties": false,
         "description": "Structured acyclic Plan DAG produced by the planner, EPCR, or controlled fixture.",
@@ -1817,6 +1977,13 @@
           "status": {
             "$ref": "#/components/schemas/RunStatus"
           },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTimelineItem"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
           "total_allocated_vnd": {
             "minimum": 0.0,
             "title": "Total Allocated Vnd",
@@ -1850,6 +2017,39 @@
           "total_unresolved_vnd"
         ],
         "title": "ReportResponse",
+        "type": "object"
+      },
+      "ReportTimelineItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "stage": {
+            "minLength": 1,
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "actor",
+          "stage",
+          "label"
+        ],
+        "title": "ReportTimelineItem",
         "type": "object"
       },
       "RetryRunResponse": {
@@ -1976,9 +2176,27 @@
             "type": "string"
           },
           "expression_ast": {
-            "additionalProperties": true,
-            "title": "Expression Ast",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression Ast"
+          },
+          "expression_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression Text"
           },
           "rule_id": {
             "minLength": 1,
@@ -2006,7 +2224,6 @@
           "rule_id",
           "timing",
           "severity",
-          "expression_ast",
           "description"
         ],
         "title": "RuleValidationRequest",
@@ -3679,7 +3896,7 @@
     },
     "/api/v1/rules/validate": {
       "post": {
-        "description": "Validate a proposed typed rule AST; never activates rules at runtime.",
+        "description": "Validate a proposed typed rule AST or text expression; never activates rules at runtime.",
         "operationId": "validate_rule_api_v1_rules_validate_post",
         "requestBody": {
           "content": {
@@ -3763,7 +3980,7 @@
             "description": "Endpoint scheduled in a later Sprint task"
           }
         },
-        "summary": "Validate a typed rule proposal without activating it",
+        "summary": "Validate a typed rule proposal (AST or text expression) without activating it",
         "tags": [
           "rules"
         ]
@@ -4283,6 +4500,107 @@
         ]
       }
     },
+    "/api/v1/runs/{run_id}/cases/{case_id}/candidates": {
+      "get": {
+        "operationId": "get_case_candidates_api_v1_runs__run_id__cases__case_id__candidates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseCandidatesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid authentication session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Principal lacks required role or permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found or outside scope"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Stale package, version drift, or conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid request payload"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Endpoint scheduled in a later Sprint task"
+          }
+        },
+        "summary": "List candidate order matches for a discrepancy case with optimistic lock version",
+        "tags": [
+          "cases-evidence"
+        ]
+      }
+    },
     "/api/v1/runs/{run_id}/commit": {
       "post": {
         "description": "Revalidate live authority and state drift, then atomically commit approved diff.",
@@ -4651,6 +4969,22 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
