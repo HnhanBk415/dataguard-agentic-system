@@ -419,6 +419,7 @@ class ApprovalManager:
                         outcome.trace = list(prev_outcome.trace)
                         outcome.repairs = list(prev_outcome.repairs)
                         outcome.unresolved_goals = list(prev_outcome.unresolved_goals)
+                        outcome.remaining_order_count = prev_outcome.remaining_order_count
                     conn.execute(
                         """
                         UPDATE workflow_runs

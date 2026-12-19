@@ -212,6 +212,7 @@ class ExecutionHarness:
         with self._fail_reserved_run(principal, run_id):
             conn = _open_readonly_or_memory(self._db_path)
             try:
+                conn.execute("BEGIN")  # every page of a long read comes from one snapshot
                 planner_res: PlannerResult = self._planner.plan_task(
                     query=query,
                     principal=principal,
@@ -246,7 +247,7 @@ class ExecutionHarness:
 
             cases = []
             if isinstance(self._run_store, SqliteRunStore):
-                bundle = planner_res.context_bundle
+                bundle = planner_res.overview or planner_res.context_bundle
                 payload = dict(
                     query=query,
                     branch_ids=explicit_branch_ids,
@@ -331,8 +332,22 @@ class ExecutionHarness:
                         self._run_store.transition(run_id, stopped.status, stopped)
                         return stopped
                 planner_res.plan.trusted_context_ref = "CTX-" + sha256_canonical(selection)
+            remaining = len(planner_res.remaining_order_ids)
+            if remaining:
+                _append_trace(
+                    trace,
+                    run_id=run_id,
+                    stage="PLANNER",
+                    event_type="BATCH_SELECTED",
+                    actor_id=principal.user_id,
+                    payload={
+                        "order_count": len(planner_res.context_bundle.orders),
+                        "remaining_order_count": remaining,
+                    },
+                )
             return self._verify_and_finalize(
                 cases=cases,
+                remaining=remaining,
                 context=planner_res.context_bundle,
                 run_id=run_id,
                 principal=principal,
@@ -449,6 +464,7 @@ class ExecutionHarness:
         trace: list[TraceEvent],
         simulated_at: datetime | None,
         cases: list[DiscrepancyCaseSummary] | None = None,
+        remaining: int = 0,
         context=None,
     ) -> RunOutcome:
         # 1. Re-validate server scope containment before policy/simulation
@@ -671,6 +687,7 @@ class ExecutionHarness:
                     cases=cases or [],
                     repairs=repairs,
                     unresolved_goals=unresolved,
+                    remaining_order_count=remaining,
                     trace=trace,
                 ),
                 branch_ids=list(scope.branch_ids),
@@ -707,6 +724,7 @@ class ExecutionHarness:
             repairs=repairs,
             package_hash=package_hash,
             unresolved_goals=unresolved,
+            remaining_order_count=remaining,
             stages=[
                 RunStageInfo(
                     name="prepare",

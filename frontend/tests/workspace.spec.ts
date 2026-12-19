@@ -169,3 +169,46 @@ test("a Vietnamese report is confirmed only after the unclear parts are chosen",
   await confirm.click();
   await expect(page.getByText(/2 dòng đã vào bảng/)).toBeVisible();
 });
+
+test("a reconciliation too large for one plan continues after the commit", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const api = "http://127.0.0.1:8000/api/v1";
+  const token = async (username: string) => ({ Authorization: `Bearer ${(await (await request.post(`${api}/session`, { data: { username, password: "dataguard-demo-2026" } })).json()).access_token}` });
+  const [user, admin] = [await token("accountant_a"), await token("admin")];
+  const rows = Array.from({ length: 30 }, (_, i) => String(i).padStart(2, "0"));
+  const files = {
+    orders: ["order_id,branch_id,order_date,amount_vnd,currency,payment_status", ...rows.map((i) => `L${i},A,2026-10-05T08:${i}:00+07:00,1000,VND,Pending`)],
+    payments: ["provider_id,provider_txn_id,branch_scope,amount_vnd,currency,status,occurred_at,reference_note", ...rows.map((i) => `VCB,LT${i},A,1000,VND,Confirmed,2026-10-05T09:${i}:00+07:00,Don L${i}`)],
+  };
+  for (const [entity, lines] of Object.entries(files)) {
+    const file = { name: `large_${entity}.csv`, mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) };
+    const { import_id } = await (await request.post(`${api}/imports`, { headers: user, multipart: { source_type: "csv", file } })).json();
+    const schema = await (await request.get(`${api}/imports/${import_id}/schema?entity=${entity}`, { headers: admin })).json();
+    const column_mapping = Object.fromEntries(schema.proposed_mapping.map((p: { canonical_field: string; source_column: string }) => [p.canonical_field, p.source_column]));
+    expect((await request.put(`${api}/imports/${import_id}/mapping`, { headers: admin, data: { source_version: 1, schema_variant: "large", entity, column_mapping } })).ok()).toBe(true);
+  }
+
+  await login(page, "/runs/new");
+  for (const entity of Object.keys(files)) await page.getByLabel(new RegExp(`large_${entity}`)).check();
+  await page.getByLabel("Yêu cầu cho agent").fill("Đối soát chi nhánh A ngày 5/10");
+  await page.getByLabel("Từ ngày").fill("2026-10-05");
+  await page.getByLabel("Đến hết ngày").fill("2026-10-05");
+  await page.getByRole("button", { name: "Tạo run", exact: true }).click();
+  await expect(page.getByText("Run này là một phần, còn 5 đơn cho run sau")).toBeVisible();
+  const first = new URL(page.url()).hash.slice(1);
+
+  await page.getByRole("button", { name: "Đăng xuất" }).click();
+  await login(page, `${first}/approval`, "manager_a");
+  await page.getByRole("button", { name: "Duyệt gói này" }).click();
+  await page.getByRole("button", { name: "Ghi sổ", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ghi sổ", exact: true }).click();
+  await expect(page.getByText(/Còn 5 đơn chưa xử lý/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Làm tiếp/ })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Đăng xuất" }).click();
+  await login(page, first);
+  await page.getByRole("button", { name: "Làm tiếp 5 đơn" }).click();
+  await expect(page).not.toHaveURL(new RegExp(first));
+  await expect(page.getByText("Chờ duyệt").first()).toBeVisible();
+  await expect(page.getByText(/Run này là một phần/)).toHaveCount(0);
+});

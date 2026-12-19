@@ -3104,6 +3104,12 @@
               }
             ]
           },
+          "remaining_order_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Remaining Order Count",
+            "type": "integer"
+          },
           "repairs": {
             "items": {
               "$ref": "#/components/schemas/RepairResult"
@@ -7087,7 +7093,7 @@
             "description": "Endpoint scheduled in a later Sprint task"
           }
         },
-        "summary": "Create a new linked run from refreshed baseline after drift or eligible review",
+        "summary": "Create a linked run on fresh data after drift, review, or a partly finished batch",
         "tags": [
           "runs"
         ]

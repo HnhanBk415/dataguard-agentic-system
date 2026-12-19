@@ -291,6 +291,8 @@ export interface RunDetailResponse {
   package_hash?: string | null;
   receipt?: CommitReceipt | null;
   unresolved_goals: string[];
+  /** Orders that did not fit this plan's policy limits; a following run takes them. */
+  remaining_order_count?: number;
 }
 
 export interface ApprovalDecisionRequest {
